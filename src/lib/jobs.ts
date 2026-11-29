@@ -823,8 +823,9 @@ export interface MusicVideoGroup {
    */
   parts: Record<MusicVideoPart, Job[][]>;
   /**
-   * Runs made from one of its parts that carry no tag — scene redos from before
-   * the tag existed. Kept in the entry, after the rest, rather than set loose.
+   * Runs made from one of its parts that carry no tag: an Upscale or Remix of
+   * the finished video, and scene redos from before the tag existed. Listed
+   * straight after the project's tile as takes on it, by `historyEntries`.
    */
   untagged: Job[];
   newest: number;
@@ -862,9 +863,19 @@ export function historyEntries(jobs: Job[]): HistoryEntry[] {
 
   const placed: Array<{ newest: number; entries: HistoryEntry[] }> = [];
   for (const [projectId, members] of projects) {
+    const group = musicVideoGroup(projectId, members);
     placed.push({
       newest: Math.max(...members.map((job) => job.submittedAt)),
-      entries: [{ kind: "music-video", group: musicVideoGroup(projectId, members) }],
+      entries: [
+        { kind: "music-video", group },
+        // What was made from one of its parts without being one — an Upscale or
+        // a Remix of the finished video, handed over from its result. The tile
+        // only draws tagged parts, so these follow it as takes on it, or they
+        // would be in the history and nowhere on screen.
+        ...lineageOrder(group.untagged).map(
+          (row): HistoryEntry => ({ kind: "job", job: row.job, depth: row.depth + 1 }),
+        ),
+      ],
     });
   }
   // A family is a root and the rows under it, as `lineageOrder` emits them.
