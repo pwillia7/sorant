@@ -5,6 +5,8 @@ prompt, attach a picture or a clip if you like, and your GPU does the rest. The
 app runs on Vercel (or your laptop); the models and the rendering stay on your
 machine.
 
+Website, demos and requirements: **[sorant.dev](https://sorant.dev)**.
+
 [![Watch the Soran’t trailer on YouTube: a 90-second tour of every
 workflow](docs/sizzle-reel.jpg)](https://www.youtube.com/watch?v=MYE2afstz_A)
 
