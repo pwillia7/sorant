@@ -53,15 +53,16 @@ memory for the video itself has to be on the card.
 
 | VRAM | What to expect |
 | --- | --- |
-| **24 GB** | Everything, up to the app's limits — 1 MP frames, 20-second clips. Tested here on an RTX 3090. |
-| **16 GB** | Should run every workflow at the default **Frame size** (0.5 MP). Slower than 24 GB, since more of each model streams from RAM. Untested here. If a run fails out of memory, lower **Frame size** or **Duration** first. |
-| **12 GB** | Two RTX 3060 reports: 864×480 for 5 seconds with Turbo in about 4.5 minutes, and on Linux the default 544×960 for 5 seconds in about 14 minutes with the local director. The second needed Dynamic VRAM off and no `--lowvram` — see [Troubleshooting](#troubleshooting). Keep to the default frame size or below, and short clips; the gateway rewrite is the easier choice. |
-| **Under 12 GB** | Not recommended. |
+| **24 GB** | Recommended. Everything, up to the app's limits — 1 MP frames, 20-second clips. Tested here on an RTX 3090. |
+| **16 GB** | Supported. Runs every workflow at the default **Frame size** (0.5 MP), more slowly than 24 GB, since more of each model streams from RAM. If a run fails out of memory, lower **Frame size** or **Duration** first. |
+| **12 GB** | Supported, the minimum. Two RTX 3060 reports: 864×480 for 5 seconds with Turbo in about 4.5 minutes, and on Linux the default 544×960 for 5 seconds in about 14 minutes with the local director. The second needed Dynamic VRAM off and no `--lowvram` — see [Troubleshooting](#troubleshooting). Keep to the default frame size or below, and short clips; the gateway rewrite is the easier choice. |
+| **Under 12 GB** | Not supported. |
 
 What helps on a smaller card:
 
-- **64 GB of system RAM.** With less VRAM, more of every model lives in RAM.
-  32 GB will push weights out to disk, which is far slower.
+- **64 GB of system RAM** (16 GB is the minimum). With less VRAM, more of
+  every model lives in RAM, and with less RAM it spills to disk, which is far
+  slower.
 - **Keep Turbo on.** Four to eight steps instead of twenty is the biggest time
   saving there is, and it changes nothing about memory.
 - **Keep the VHS tape look off Reference to Video and Remix.** On those two

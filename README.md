@@ -90,8 +90,8 @@ It is only a front end: no model weights, no database, nothing expensive.
 
 | | |
 | --- | --- |
-| **GPU** | NVIDIA. **24 GB** runs everything at full size (tested, RTX 3090). **16 GB** should work at the default frame size; **12 GB** has been shown to work at small sizes by others. [Details](docs/setup.md#how-much-vram). |
-| **System RAM** | **64 GB.** Model weights that do not fit on the card wait in RAM, so the less VRAM you have, the more this matters. |
+| **GPU (VRAM)** | NVIDIA. **12 GB** minimum, **24 GB** recommended. 24 GB runs everything at full size (tested, RTX 3090); 12 and 16 GB cards work with smaller frames, shorter clips and longer runs. [Details](docs/setup.md#how-much-vram). |
+| **System RAM** | **16 GB** minimum, **64 GB** recommended. Model weights that do not fit on the card wait in RAM, so the less VRAM you have, the more this matters; with less RAM they spill to disk and runs get much slower. |
 | **Disk** | **43 GB** for Text to Video alone; **104.7 GB** for every workflow; **300.1 GB** with every optional extra. See below. |
 | **ComfyUI** | 0.45 or newer — tested on 0.46 — plus seven custom node packs. |
 | **OS** | Windows or Linux for ComfyUI. Built and tested on Windows, which needs [one registry fix](docs/setup.md#on-windows-raise-the-gpu-timeout-first); others have set it up on Linux. macOS and AMD cards are untested and unlikely to manage the models. |

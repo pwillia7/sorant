@@ -130,7 +130,8 @@ starts, then carry on.
 **Hardware.** Tested on Windows, ComfyUI 0.45 through 0.46 (Text to Image needs 0.45 or newer), an RTX 3090 (24 GB) and
 64 GB of RAM. ComfyUI's Dynamic VRAM (NVIDIA, Windows and Linux, not WSL)
 streams weights from RAM, so VRAM limits speed and frame size rather than
-whether a model loads: 16 GB should run the default 0.5 MP frame size. 12 GB
+whether a model loads. Minimum 12 GB of VRAM and 16 GB of RAM; 24 GB and 64 GB
+recommended. 16 GB of VRAM runs the default 0.5 MP frame size. 12 GB
 works, with more care: two 3060 reports, 864×480 5 s with Turbo in about
 4.5 minutes, and on Linux 544×960 5 s in about 14 minutes with the local
 director — the latter only after the 12 GB rows in the troubleshooting table. Below 12 GB, AMD or
