@@ -418,8 +418,14 @@ card with a video model:
   with BS-RoFormer (Viperx, epoch 317), as python-audio-separator runs it. The
   new voice's clip is separated too unless *Clean up the voice clip* is off.
 - **Find Speakers** says who talks when, on the separated voice: speech by
-  energy, 1.5 s windows embedded by CAM++ (the speaker model Seed-VC already
-  ships), agglomerative clustering. No pyannote, so no Hugging Face token.
+  energy; who the speakers are from 1.5 s windows embedded by WeSpeaker's
+  English CAM++ (Apache-2.0), k-means with k by silhouette, groups more than
+  0.55 alike merged; where each talks from 0.75 s windows scored against each
+  speaker's mean voice, plus pitch where theirs differ by 3 semitones or more.
+  No pyannote, so no Hugging Face token. On made-up two-person dialogues with
+  quick turns: 93% of frames right for a woman and a man, 89% for two men;
+  single voices stay one speaker. Shouting can split one voice in two — the
+  planner's per-stretch speaker choice fixes that.
 - **Convert Voice** gives the chosen stretches the new voice. Stretches close
   together are converted together with a little context either side, then
   spliced back with 40 ms fades and matched to the original's loudness.
@@ -455,7 +461,7 @@ the segments instead of the clip's own, cut by time as before.
 
 **Weights** download on first use into `models/sorant_voice` (about 8.7 GB for
 all three engines and the separator): Plachta/Seed-VC, Plachta/ASTRAL-quantization,
-funasr/campplus, openai/whisper-small, facebook/hubert-large-ll60k,
+funasr/campplus, Wespeaker/wespeaker-voxceleb-campplus-LM, openai/whisper-small, facebook/hubert-large-ll60k,
 nvidia/bigvgan_v2_22khz_80band_256x, RMSnow/Vevo2 (tokenizer, FM and vocoder
 only), OpenAI's whisper medium, and 1Mohammad/model_bs_roformer.
 

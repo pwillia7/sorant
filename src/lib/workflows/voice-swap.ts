@@ -223,6 +223,7 @@ export const voiceSpeakers: WorkflowDef = {
     {
       id: "speaker_threshold",
       label: "How readily voices are split",
+      help: "Two groups of speech more alike than this count as one speaker. Higher finds more speakers.",
       type: "slider",
       default: 0.55,
       min: 0.3,
