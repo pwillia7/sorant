@@ -1,4 +1,5 @@
 import {
+  AudioLines,
   Clapperboard,
   Disc3,
   Drama,
@@ -35,6 +36,7 @@ const ICONS: Record<string, LucideIcon> = {
   "multi-scene": Clapperboard,
   "minimax-music3": Music,
   "image-edit": WandSparkles,
+  "voice-swap": AudioLines,
 };
 
 export const workflowIcon = (id: string): LucideIcon => ICONS[id] ?? Workflow;
@@ -58,7 +60,7 @@ export const WORKFLOW_GROUPS: Array<{ title: string; short: string; ids: string[
   {
     title: "Work on a clip you made",
     short: "From a clip",
-    ids: ["minimax-h3-ref2v", "minimax-h3-swap", "minimax-h3-extend", "upscale"],
+    ids: ["minimax-h3-ref2v", "minimax-h3-swap", "minimax-h3-extend", "upscale", "voice-swap"],
   },
   { title: "Long videos, scene by scene", short: "Long form", ids: ["music-video", "multi-scene"] },
   { title: "Sound", short: "Sound", ids: ["minimax-music3"] },

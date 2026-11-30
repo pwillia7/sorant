@@ -71,6 +71,9 @@ const sourceParams: ParamDef[] = [
     help: "The video whose voices change. The picture is kept as it is.",
     group: "Source",
     maxSeconds: 600,
+    // Only the sound is worked on; the picture is copied as it is.
+    maxShortEdge: 2160,
+    maxLongEdge: 3840,
     targets: [{ node: "video", input: "file" }],
   },
   {
