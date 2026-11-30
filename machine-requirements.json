@@ -1,5 +1,5 @@
 {
-  "fingerprint": "baccea039117a0ef",
+  "fingerprint": "8ba256d4cc231676",
   "comfyui": {
     "min": "0.45.0"
   },
@@ -1979,6 +1979,7 @@
         "engine",
         "likeness",
         "match_pitch",
+        "polish",
         "reference",
         "spans",
         "steps",

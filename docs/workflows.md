@@ -429,10 +429,23 @@ card with a video model:
   quick turns: 93% of frames right for a woman and a man, 89% for two men;
   single voices stay one speaker. Shouting can split one voice in two — the
   planner's per-stretch speaker choice fixes that.
-- **Convert Voice** gives the chosen stretches the new voice. Stretches close
-  together are converted together with a little context either side, then
-  spliced back with 40 ms fades and matched to the original's loudness.
-  Everything outside them keeps its own voice.
+- **Convert Voice** gives the chosen stretches the new voice. Stretches within
+  6 s of each other are converted together with 3 s of the track either side
+  as context, then spliced back with 40 ms fades and matched to the original's
+  loudness. Everything outside them keeps its own voice. The context is what
+  keeps the words: the models read speech through Whisper-style features that
+  need speech around a word. v0.33.0 gave each stretch 0.3 s, and a clip whose
+  chosen lines were mostly under a second came back garbled; with 3 s, Whisper's
+  word error on those lines fell from 15.9% to 8.7% (Seed-VC v1) and 17.4% to
+  10.1% (v2). Longer, or the whole track at once, was no better, and Vevo2 fell
+  apart on a 70 s pass.
+- **Polish the new voice** (`polish` on Convert) cleans up only the converted
+  stretches before they go back in: by default Sidon rebuilds them at 48 kHz,
+  which took UTMOS from 2.35 to 2.65 (Seed-VC v1) and 2.7 to 3.2 (v2) on the same
+  clip, the vocoder's roughness gone, at a little likeness for v1 (0.86 to 0.80).
+  Not the causes of garbling, tested: diffusion steps, likeness, fp32, cleaning
+  the source voice first, the original voice bleeding into the background (24 dB
+  down), and Seed-VC's 44.1 kHz pitch-following model (worse).
 - **Clean Up Voice** repairs the new voice's clip after its music is
   separated off, chosen under *Clean up the voice clip*: **Take out music and
   noise** (the default: ClearerVoice's MossFormer2 SE 48K, a denoising mask that
