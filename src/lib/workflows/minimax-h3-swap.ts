@@ -21,7 +21,7 @@ import {
   SUBJECT_MASK_PARAM,
 } from "./subject-box";
 import type { ParamDef, ParamValue, WorkflowDef } from "./types";
-import { finalizeVoice, VOICE_PLAN_PARAM, VOICE_REFERENCE_PARAM, voiceNodes, voiceParams } from "./voice";
+import { finalizeVoice, VOICE_NODE_IDS, VOICE_PLAN_PARAM, VOICE_REFERENCE_PARAM, voiceNodes, voiceParams } from "./voice";
 
 /**
  * MiniMax H3 character swap: one person in a clip you have becomes the
@@ -1217,6 +1217,12 @@ export const minimaxH3Swap: WorkflowDef = {
   },
   /** The estimate is one window's, times the windows. */
   slicedBy: CLIP_SECONDS_PARAM,
+  /**
+   * The new voice is off by default and `finalize` takes its nodes out, so a
+   * machine without the Sorant voice pack can still swap characters.
+   */
+  optionalNodes: VOICE_NODE_IDS,
+  optionalNodesFor: "Change the voice too",
   finalize(graph, values) {
     const segment = segmentOf(values);
     if (segment && values[PASS_THROUGH_PARAM] === "1") {

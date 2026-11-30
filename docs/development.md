@@ -43,6 +43,20 @@ returns as soon as ComfyUI accepts the job, then the client polls
 ComfyUI already owns the queue and history, so there is no server-side job
 state to keep.
 
+### The voice pack is this project's own
+
+Every node the graphs use comes from ComfyUI or a third-party pack, except
+Voice swap's: `SorantVoiceSeparate`, `SorantVoiceFindSpeakers`,
+`SorantVoiceConvert`, `SorantVoiceCleanUp` and `SorantVoiceRemix` are in
+[comfyui-sorant-voice](https://github.com/pwillia7/comfyui-sorant-voice), a
+separate repo (GPL-3, because it vendors Seed-VC). Each node runs its models in
+a worker process with ComfyUI's own Python, so the vendored code's top-level
+packages stay out of ComfyUI and the card is handed back when it ends. A change
+to a node's Python inside the worker goes live without a ComfyUI restart; a
+change to a node's inputs (`INPUT_TYPES`) needs one, and the pack pushed before
+the app release that drives it. The bake-off and the tests behind each choice
+are in [Voice swap](workflows.md#voice-swap).
+
 ## Adding your own workflow
 
 The registry lives in `src/lib/workflows/`. A workflow is the ComfyUI graph

@@ -750,6 +750,13 @@ export interface WorkflowDef {
    */
   optionalNodes?: string[];
   /**
+   * What the choice that keeps `optionalNodes` is called, for a machine
+   * missing their node classes: the workflow is reported as working, with that
+   * choice unavailable, rather than as blocked — Character swap without the
+   * voice pack still swaps characters. Defaults to "optional".
+   */
+  optionalNodesFor?: string;
+  /**
    * Structural adjustment after the params are written in, on the cloned graph.
    *
    * Params can only set values on inputs that already exist. Some graphs need

@@ -897,7 +897,7 @@
       "workflows": [
         "image-edit",
         "minimax-music3",
-        "upscale"
+        "upscale (SeedVR2)"
       ]
     },
     "KSamplerSelect": {
@@ -1120,7 +1120,7 @@
         "minimax-h3-ref (spectrum)",
         "minimax-h3-ref (style, vhs tape)",
         "minimax-h3-ref (turbo)",
-        "minimax-h3-swap",
+        "minimax-h3-swap (Change the voice too)",
         "multi-scene-stitch",
         "music-video-stitch",
         "voice-speakers",
@@ -1631,7 +1631,8 @@
       ],
       "optional": false,
       "workflows": [
-        "upscale"
+        "upscale",
+        "upscale (SeedVR2)"
       ]
     },
     "ResolutionSelector": {
@@ -1895,7 +1896,7 @@
       ],
       "optional": true,
       "workflows": [
-        "upscale"
+        "upscale (SeedVR2)"
       ]
     },
     "SeedVR2PostProcessing": {
@@ -1906,7 +1907,7 @@
       ],
       "optional": true,
       "workflows": [
-        "upscale"
+        "upscale (SeedVR2)"
       ]
     },
     "SeedVR2Preprocess": {
@@ -1915,7 +1916,7 @@
       ],
       "optional": true,
       "workflows": [
-        "upscale"
+        "upscale (SeedVR2)"
       ]
     },
     "SeedVR2TemporalChunk": {
@@ -1927,7 +1928,7 @@
       ],
       "optional": true,
       "workflows": [
-        "upscale"
+        "upscale (SeedVR2)"
       ]
     },
     "SeedVR2TemporalMerge": {
@@ -1937,7 +1938,7 @@
       ],
       "optional": true,
       "workflows": [
-        "upscale"
+        "upscale (SeedVR2)"
       ]
     },
     "SelectCLIPDevice": {
@@ -1968,7 +1969,7 @@
       ],
       "optional": false,
       "workflows": [
-        "minimax-h3-swap",
+        "minimax-h3-swap (Change the voice too)",
         "voice-swap"
       ]
     },
@@ -1985,7 +1986,7 @@
       ],
       "optional": false,
       "workflows": [
-        "minimax-h3-swap",
+        "minimax-h3-swap (Change the voice too)",
         "voice-swap"
       ]
     },
@@ -2008,7 +2009,7 @@
       ],
       "optional": false,
       "workflows": [
-        "minimax-h3-swap",
+        "minimax-h3-swap (Change the voice too)",
         "voice-swap"
       ]
     },
@@ -2018,7 +2019,7 @@
       ],
       "optional": false,
       "workflows": [
-        "minimax-h3-swap",
+        "minimax-h3-swap (Change the voice too)",
         "voice-speakers",
         "voice-swap"
       ]
@@ -2162,7 +2163,7 @@
         "minimax-h3-ref2v (turbo)",
         "minimax-h3-swap",
         "minimax-music3",
-        "upscale"
+        "upscale (SeedVR2)"
       ]
     },
     "VAEDecode": {
@@ -2278,7 +2279,7 @@
       ],
       "optional": true,
       "workflows": [
-        "upscale"
+        "upscale (SeedVR2)"
       ]
     },
     "VAEEncode": {
@@ -2317,7 +2318,7 @@
       ],
       "optional": true,
       "workflows": [
-        "upscale"
+        "upscale (SeedVR2)"
       ]
     },
     "VAELoader": {
@@ -2364,7 +2365,7 @@
         "minimax-h3-ref2v (turbo)",
         "minimax-h3-swap",
         "minimax-music3",
-        "upscale"
+        "upscale (SeedVR2)"
       ]
     },
     "VHS_BatchManager": {

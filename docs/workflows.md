@@ -49,9 +49,12 @@ model. They share sampling, timing and encoding controls via
 | `multi-scene` — multi-scene video | Aspect ratio, applied to every scene; each scene is a `minimax-h3-ref` run, or `minimax-h3` when it has no pictures and no voices, or `minimax-h3-extend` when it carries on from the scene before |
 | `upscale` — upscale | The **Output size** control, applied to the clip's short side |
 | `image-edit` — the Edit button | The picture's own shape, at 1 MP |
+| `voice-swap` — voice swap | The clip's own picture, untouched; or a sound file out for a sound file in |
 
-`minimax-music3` is a different model family and the only one that
-produces no picture at all — see [Music](#music). It shares the director
+`minimax-music3` is a different model family and produces no picture at all —
+see [Music](#music). `voice-swap` runs no generative video model either: it
+changes only the sound, through the Sorant voice node pack — see
+[Voice swap](#voice-swap). It shares the director
 machinery and nothing else, and none of the switches below apply to it.
 
 
@@ -447,13 +450,15 @@ card with a video model:
 - **Remix Voice** lays the voice back over the background.
 
 **Three engines**, picked in a listening bake-off on 2026-11-30 (six models,
-three clips, Ramsay/Watson sources to Freeman/Watson/Attenborough):
+three clips, Ramsay/Watson sources to Freeman/Watson/Attenborough). The bake-off's listening
+favoured Seed-VC v2 and Vevo2; trying all three on real clips afterwards, Seed-VC v1
+sounded best, so it is the default:
 
 | Engine | Peak VRAM | 13 s clip | Licence |
 | --- | --- | --- | --- |
-| Seed-VC v2 (default) | 3.0 GB | ~20 s | GPL-3, repo archived |
+| Seed-VC v1 (speech model, default) | 1.7 GB | ~13 s | GPL-3, repo archived |
+| Seed-VC v2 | 3.0 GB | ~20 s | GPL-3, repo archived |
 | Vevo2 (flow matching only) | 6.6 GB | ~35 s | weights CC BY-NC-ND 4.0: non-commercial |
-| Seed-VC v1 (speech model) | 1.7 GB | ~13 s | GPL-3, repo archived |
 
 Seed-VC v2's style conversion and Vevo2's AR stage are not used: both
 regenerate the timing, which would break lip sync.
@@ -1137,7 +1142,7 @@ falls back to WebM, which Firefox makes non-hypothetical.
 
 ## How the hand-offs are wired
 
-All three buttons are registry-driven: a workflow declares
+The buttons on a result (Remix, Swap, Extend, Upscale, Voice, and the track and picture ones) are registry-driven: a workflow declares
 `clipTarget: { action, accepts, sourceParam, carry? }`, and `studio.tsx` finds
 the destination for each action rather than naming a workflow id. Registering a
 different graph behind Extend moves the button with it, and a build with no
@@ -1359,7 +1364,9 @@ Video, the default, or SeedVR2's 7B or 3B, which are labelled very slow. The
 graph holds both, and `finalize` deletes whichever was not chosen. The time
 estimate is learned per upscaler (`estimateBy`), since one takes seconds and
 the other most of an hour, and SeedVR2's files are an optional download
-(`optionalNodes`, `--extras seedvr2`).
+(`optionalNodes`, `--extras seedvr2`). A machine missing SeedVR2's node classes
+is told SeedVR2 is unavailable rather than that Upscale is (`optionalNodesFor`);
+Character swap's new voice works the same way for the Sorant voice pack.
 
 RTX Video is NVIDIA's RTX Video Super Resolution, through Comfy-Org's Nvidia
 VFX node pack, so it needs an RTX card.

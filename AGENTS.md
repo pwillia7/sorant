@@ -69,6 +69,10 @@ afternoon.
   tells a stale machine apart. `pnpm requirements:write` after touching
   anything under `src/lib/workflows/`; `check:workflows` fails while it is
   stale. Never hand-edit it.
+- **Voice swap's nodes are this project's own pack**,
+  [comfyui-sorant-voice](https://github.com/pwillia7/comfyui-sorant-voice), a
+  separate repo (GPL-3). Change a node's inputs there, push it, and only then
+  release the app that drives them; see docs/development.md.
 - **`pnpm check:nodes`** asks a real ComfyUI whether the classes and model files
   the graphs name are installed, whether every model the rewrite picker offers is
   still in the gateway's catalog, whether that machine has a gateway key at all,

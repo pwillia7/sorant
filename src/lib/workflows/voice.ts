@@ -16,11 +16,12 @@ import type { ParamDef, ParamValue } from "./types";
  *
  * Three engines, chosen in a bake-off on 2026-11-30 (six models, three clips):
  *
- * - **Seed-VC v2** — the default: the lighter of the two the listening picked,
- *   about 3 GB of VRAM. GPL-3, repo archived upstream.
+ * - **Seed-VC v1** — the default (2026-11-30): the speech model, the lightest
+ *   (1.7 GB of VRAM), and what sounded best when the user tried all three on
+ *   real clips, though the bake-off's listening had favoured v2 and Vevo2.
+ * - **Seed-VC v2** — about 3 GB of VRAM. GPL-3, repo archived upstream.
  * - **Vevo2** (Amphion) — the closest likeness, flow-matching only. Its weights
  *   are CC BY-NC-ND 4.0: non-commercial use only.
- * - **Seed-VC v1** — the speech model; light, and clear on loud speech.
  *
  * Shared by the Voice swap workflow and the Character swap's "new voice"
  * option, which splices the same nodes into its own sound path.
@@ -34,19 +35,19 @@ const PLAN_MAX_LENGTH = 60_000;
 
 export const VOICE_ENGINES = [
   {
+    value: "seedvc1",
+    label: "Seed-VC v1",
+    hint: "The default: sounded best in use, and the lightest",
+  },
+  {
     value: "seedvc2",
     label: "Seed-VC v2",
-    hint: "The default: a close likeness, light on the card",
+    hint: "A close likeness, light on the card",
   },
   {
     value: "vevo2",
     label: "Vevo2",
-    hint: "The closest likeness, slower. Non-commercial licence",
-  },
-  {
-    value: "seedvc1",
-    label: "Seed-VC v1",
-    hint: "The lightest; holds loud, rough speech well",
+    hint: "The closest likeness by the scores, slower. Non-commercial licence",
   },
 ] as const;
 
@@ -162,7 +163,7 @@ export function voiceNodes(audio: [string, number]): ComfyGraph {
       inputs: {
         voice: ["voice_sep", 0],
         reference: ["voice_ref_clean", 0],
-        engine: "seedvc2",
+        engine: "seedvc1",
         spans: "",
         steps: 30,
         likeness: 0.7,
@@ -214,9 +215,9 @@ export function voiceParams({
       id: VOICE_ENGINE_PARAM,
       label: "Voice model",
       type: "select",
-      default: "seedvc2",
+      default: "seedvc1",
       options: VOICE_ENGINES.map(({ value, label, hint }) => ({ value, label, help: hint })),
-      help: "Seed-VC v2 and Vevo2 were the two that sounded best in testing. Vevo2's weights are for non-commercial use only.",
+      help: "Seed-VC v1 sounded best in use; Seed-VC v2 and Vevo2 scored best in testing. Vevo2's weights are for non-commercial use only.",
       group,
       ...shown,
       targets: [{ node: "voice_convert", input: "engine" }],

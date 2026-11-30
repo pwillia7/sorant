@@ -198,7 +198,10 @@ present; `git pull` updates one. Some packs have no `requirements.txt`.
 | Sorant voice | `https://github.com/pwillia7/comfyui-sorant-voice` — install its `requirements.txt` **with `-c` a constraints file of the current `pip freeze`**, so nothing ComfyUI already has is moved. Pins `rotary-embedding-torch<0.7`: 0.9 makes the separator output silence | Voice swap, and Character swap's new voice. Weights download on first use into `models/sorant_voice` |
 | ComfyUI-Login | `https://github.com/liusida/ComfyUI-Login` | locking ComfyUI — **clone it, but read Phase 5 before restarting** |
 
-All but Nvidia VFX are required: Turbo and SageAttention start switched on, so
+All but Nvidia VFX and Sorant voice are required. Sorant voice is needed only
+for Voice swap and Character swap's new voice; its weights download on first
+use (about 10.5 GB into `models/sorant_voice`, see setup.md "Voice swap's
+models"), so `pnpm models:download` does not fetch them. Turbo and SageAttention start switched on, so
 a video run fails without their packs; Spectrum starts off but `check:nodes`
 still asks for its pack, since the switch is offered; and ComfyUI-Login is the
 lock. A pack that genuinely will not install can be worked around by turning
@@ -845,7 +848,9 @@ On the ComfyUI machine:
    as in Phase 2. A pack not yet installed: install it as in Phase 2. When the
    diff does not make it clear which pack, update all of them from Phase 2.
    H3 Relay is the exception to `git pull`: check out the commit Phase 2
-   names, since its main branch moves ahead of what was tested.
+   names, since its main branch moves ahead of what was tested. Sorant voice's
+   requirements go in with the constraints file, as in Phase 2, every time —
+   a plain `pip install -r` can move ComfyUI's own packages.
 3. Models: `pnpm models:download` for the workflows the person uses — it fetches
    only what is missing, and says how much before it starts. Ask before a large
    download. Then the files a release stopped using: if the release notes name

@@ -148,14 +148,21 @@ export function collect(ids?: readonly string[]) {
       for (const [id, node] of Object.entries(graph)) {
         const optional =
           optionalGraph || (workflow.optionalNodes?.includes(id) ?? false);
+        // A class only an off-by-default choice needs is filed under that
+        // choice, the way a mode's is, so a machine without it is told the
+        // choice is unavailable rather than that the workflow is.
+        const classLabel =
+          used === workflow.id && (workflow.optionalNodes?.includes(id) ?? false)
+            ? `${used} (${workflow.optionalNodesFor ?? "optional"})`
+            : used;
         const existing = classes.get(node.class_type);
         if (existing) {
-          existing.workflows.add(used);
+          existing.workflows.add(classLabel);
           if (!optional) existing.optional = false;
           for (const input of Object.keys(node.inputs)) existing.inputs.add(input);
         } else {
           classes.set(node.class_type, {
-            workflows: new Set([used]),
+            workflows: new Set([classLabel]),
             optional,
             inputs: new Set(Object.keys(node.inputs)),
           });

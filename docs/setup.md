@@ -80,7 +80,7 @@ larger than the card, and are untested with this app.
 
 ### Custom node packs
 
-Seven packs. All but the first and last install from ComfyUI Manager by name.
+Eight packs. All but the first and the last two install from ComfyUI Manager by name.
 
 | Pack | Needed by |
 | --- | --- |
@@ -91,6 +91,7 @@ Seven packs. All but the first and last install from ComfyUI Manager by name.
 | [ComfyUI-MiniMax-H3-Turbo](https://github.com/Larryvrh/ComfyUI-MiniMax-H3-Turbo) — Manager: "MiniMax-H3 Turbo" | the Turbo switch, and any run at 4 steps |
 | [ComfyUI-Spectrum-MiniMax-H3](https://github.com/xmarre/ComfyUI-Spectrum-MiniMax-H3) | the Spectrum switch |
 | [h3-relay](https://github.com/akatz-ai/h3-relay) — clone it, then `git checkout e2a7665b6eb8ea37a88c0de2c9c6b69a8f7c9220` (v2.0.1, the tested commit) | Character swap: its SAM mask and continuing windows |
+| [comfyui-sorant-voice](https://github.com/pwillia7/comfyui-sorant-voice) — clone it into `custom_nodes/`, then install its requirements with ComfyUI's Python, held to what is already installed: `python -s -m pip freeze > constraints.txt` and `python -s -m pip install -r custom_nodes/comfyui-sorant-voice/requirements.txt -c constraints.txt` | Voice swap, and the new voice on Character swap |
 
 Restart ComfyUI after installing. Three things in that table are easy to miss:
 
@@ -111,7 +112,14 @@ Restart ComfyUI after installing. Three things in that table are easy to miss:
   with ComfyUI's Python. Without it, choose SeedVR2 in Upscale's settings.
 
 Music needs only the gateway pack. Upscale needs VideoHelperSuite and Nvidia
-VFX (or only VideoHelperSuite with SeedVR2). Edit needs none.
+VFX (or only VideoHelperSuite with SeedVR2). Edit needs none. Voice swap needs
+only Sorant voice.
+
+- **Sorant voice's requirements go in with constraints.** It adds about thirty
+  audio packages (librosa, soundfile, openai-whisper…); the constraints file
+  stops pip moving anything ComfyUI already has. It pins
+  `rotary-embedding-torch` below 0.7, because 0.9 makes its voice separator
+  output silence.
 
 ### Where prompts are rewritten
 
@@ -256,6 +264,25 @@ bf16 weights; the fixed pack needs nothing but the int8 model, so if you have
 `minimax_h3_ref2va_bf16.safetensors` and `qwen3vl_32b_minimax_h3_bf16.safetensors`
 from then, you can delete them — unless you use the VHS tape look on Reference
 to Video or Remix, which still needs the first.
+
+### Voice swap's models
+
+Voice swap's weights are not in the download script: the Sorant voice pack
+fetches each on first use into `models/sorant_voice/`, about 10.5 GB for all
+of it, so the first run of each engine takes a few minutes longer. All are
+public with no Hugging Face account needed:
+
+| What | From | Size |
+| --- | --- | ---: |
+| Voice separator (BS-RoFormer) | `1Mohammad/model_bs_roformer` | 0.6 GB |
+| Speaker finder (English CAM++) | `Wespeaker/wespeaker-voxceleb-campplus-LM` | 0.07 GB |
+| Seed-VC v1 (the default) | `Plachta/Seed-VC`, `openai/whisper-small`, `nvidia/bigvgan_v2_22khz_80band_256x`, `funasr/campplus` | 1.7 GB |
+| Seed-VC v2 | `Plachta/Seed-VC` v2, `Plachta/ASTRAL-quantization`, `facebook/hubert-large-ll60k` | +2.1 GB |
+| Vevo2 (non-commercial) | `RMSnow/Vevo2` (tokenizer, flow matching, vocoder), OpenAI's whisper medium | 4.3 GB |
+| Voice clip clean-up | `alibabasglab/MossFormer2_SE_48K`, and for the repair `sarulab-speech/sidon-v0.1` (CUDA only) | 1.2 GB |
+
+Peak GPU memory is 1.7 GB for Seed-VC v1, 3 GB for v2 and 6.6 GB for Vevo2;
+each runs in a process of its own and hands the card back when it ends.
 
 ### On Windows, raise the GPU timeout first
 

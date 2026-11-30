@@ -43,7 +43,8 @@ soundtrack:
   person. A clip with camera cuts is split at them, and you choose who to
   replace in each shot (a rule, a box, or no one), so nobody is carried
   across a cut. Any segment of a long swap can be redone, and the whole swap
-  upscaled to 1080 px or 4K once it is joined.
+  upscaled to 1080 px or 4K once it is joined. It can change the voice too:
+  the speech gets the character's voice, as in Voice swap below.
 - **Extend** — carries a clip on from where it stopped.
 - **Music video** — a whole song and one idea: the song is cut into scenes on
   its beats, each scene is planned and rendered with the song under it, and
@@ -63,7 +64,13 @@ in another). Every picture you attach gets two buttons on the same model:
 
 Plus **Music** (MiniMax Music 3, a song from a description), **Upscale**
 (NVIDIA RTX Video Super Resolution: a sharper copy of a finished clip, up to 4K,
-in seconds, or SeedVR2 if you have the time).
+in seconds, or SeedVR2 if you have the time), and **Voice swap**: the speech in
+a clip or a sound file given someone else's voice, copied from a short clip of
+them, with the words and their timing kept so the lips still match. It finds who
+talks when, so you choose whose voice changes, and it can repair a phone
+recording or voice message of the new voice before copying it. It runs on Seed-VC
+or Vevo2 through this project's own
+[Sorant voice](https://github.com/pwillia7/comfyui-sorant-voice) node pack.
 
 ![Music video, finished: the joined video in the player, the idea it was planned
 from in the composer below with its song, picture and settings, and buttons to
@@ -82,7 +89,7 @@ A few things make it more than a form over a graph:
   your machine even if you close the tab or lose your connection, and the
   history picks them back up once the app can reach ComfyUI again.
   Every result can be replayed, downloaded, rerun, or handed straight to Remix,
-  Character swap, Extend or Upscale.
+  Character swap, Extend, Upscale or Voice swap.
 
 It is only a front end: no model weights, no database, nothing expensive.
 
@@ -92,8 +99,8 @@ It is only a front end: no model weights, no database, nothing expensive.
 | --- | --- |
 | **GPU (VRAM)** | NVIDIA. **12 GB** minimum, **24 GB** recommended. 24 GB runs everything at full size (tested, RTX 3090); 12 and 16 GB cards work with smaller frames, shorter clips and longer runs. [Details](docs/setup.md#how-much-vram). |
 | **System RAM** | **16 GB** minimum, **64 GB** recommended. Model weights that do not fit on the card wait in RAM, so the less VRAM you have, the more this matters; with less RAM they spill to disk and runs get much slower. |
-| **Disk** | **43 GB** for Text to Video alone; **104.7 GB** for every workflow; **300.1 GB** with every optional extra. See below. |
-| **ComfyUI** | 0.45 or newer — tested on 0.46 — plus seven custom node packs. |
+| **Disk** | **43 GB** for Text to Video alone; **115.2 GB** for every workflow; **310.6 GB** with every optional extra. See below. |
+| **ComfyUI** | 0.45 or newer — tested on 0.46 — plus eight custom node packs. |
 | **OS** | Windows or Linux for ComfyUI. Built and tested on Windows, which needs [one registry fix](docs/setup.md#on-windows-raise-the-gpu-timeout-first); others have set it up on Linux. macOS and AMD cards are untested and unlikely to manage the models. |
 | **For the app** | Node 20.9+ and pnpm. A free Vercel account to deploy it. To reach your ComfyUI from Vercel, a free DuckDNS name and a router you can forward a port on (Tailscale Funnel works without the router, but is too slow for long videos). An AI Gateway key is optional: the prompt rewrite can run on your own machine instead. |
 
@@ -107,9 +114,10 @@ Disk space by what you want to run — download only what you will use:
 | + Music | +14 GB |
 | + Character swap (after Reference to Video) | +3.9 GB |
 | + Upscale (needs an NVIDIA RTX card) | +0.1 GB |
-| **Every workflow** | **104.7 GB** |
+| + Voice swap, and the new voice on Character swap (downloaded on first use) | +10.5 GB |
+| **Every workflow** | **115.2 GB** |
 | Optional extras (local prompt rewriting, the VHS tape look, SeedVR2 for Upscale) | +195.4 GB |
-| **Everything, extras included** | **300.1 GB** |
+| **Everything, extras included** | **310.6 GB** |
 
 Each file and where it comes from is listed in the
 [setup guide](docs/setup.md#model-files).
@@ -286,6 +294,10 @@ Short walkthroughs, one per workflow.
   from desktop to phone.
 - **A song's length is a ceiling, not a setting.** The model decides where it
   ends. See [Music](docs/workflows.md#music).
+- **Voice swap changes one voice per run.** For a second speaker, run it again
+  on the result. Finding who talks when is a starting point to correct: two
+  people talking at once get one label, and shouting can split one voice in
+  two. See [Voice swap](docs/workflows.md#voice-swap).
 
 More detail in [Working on Soran’t](docs/development.md#known-limits).
 
@@ -319,6 +331,14 @@ and they are not open-source licences:
 
 MiniMax Music 3 has its own, more permissive community licence
 ([LICENSE](https://huggingface.co/MiniMaxAI/MiniMax-Music3/blob/main/LICENSE)).
+
+**Voice swap.** The [Sorant voice](https://github.com/pwillia7/comfyui-sorant-voice)
+node pack is GPL-3.0, because it includes Seed-VC's code. **Vevo2's weights are
+[CC BY-NC-ND 4.0](https://huggingface.co/RMSnow/Vevo2): non-commercial use
+only** — choose Seed-VC (the default) for anything commercial. The separator,
+the speaker finder and the clean-up models are MIT or Apache-2.0. Copying a real
+person's voice can break laws on impersonation, fraud and likeness wherever
+you or the person are: get their consent, and label what you make.
 SeedVR2, the LoRAs, the local rewrite models and the custom node packs each
 carry their own; the download sources are listed in
 [`scripts/lib/model-sources.ts`](scripts/lib/model-sources.ts). Nothing here is

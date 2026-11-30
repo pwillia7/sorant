@@ -400,6 +400,7 @@ export const upscale: WorkflowDef = {
   graph,
   params,
   optionalNodes: SEEDVR2_NODES,
+  optionalNodesFor: "SeedVR2",
   // No turbo, patches or director: there is no prompt and no H3 anywhere in
   // this graph.
   //
