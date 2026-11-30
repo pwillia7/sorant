@@ -92,7 +92,9 @@ export interface StitchScene {
  */
 function isSourceName(file: string): boolean {
   return (
-    /\.(mp4|webm|mov|mkv|m4v)$/i.test(file) &&
+    // A clip from the input folder, or a sound the app made: a long Character
+    // swap's converted voice is saved as audio, in the output folder.
+    /\.(mp4|webm|mov|mkv|m4v)$|\.(mp4|webm|mov|mkv|m4v|flac|wav|mp3) \[output\]$/i.test(file) &&
     !file.includes("..") &&
     !file.startsWith("/") &&
     !file.includes("\\") &&

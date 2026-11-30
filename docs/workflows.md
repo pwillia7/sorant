@@ -11,6 +11,7 @@ with the overview table, then jump to the one you are using.
 - [Image to video](#image-to-video)
 - [Remix](#remix)
 - [Character swap](#character-swap)
+- [Voice swap](#voice-swap)
 - [Extend](#extend)
 - [Text to Image](#text-to-image)
 - [Music video](#music-video)
@@ -399,6 +400,64 @@ background.
 
 **Swap** on a finished video hands the clip over through the same
 `/api/remix` copy as Remix and Extend. Nothing else is carried across.
+
+## Voice swap
+
+`voice-swap` gives the speech in a clip, or in a sound file, someone else's
+voice, copied from a short clip of that voice. The words and their timing are
+kept, so the lips on the untouched picture still match. A clip comes back as a
+clip with its sound replaced; a sound file comes back as a sound file. It is
+also an option on Character swap (**Change the voice too**), and the **Voice**
+button on a finished video hands it here.
+
+The nodes are the Sorant voice pack's (`comfyui-sorant-voice`, GPL-3), each of
+which runs its models in a worker process of its own so they never share the
+card with a video model:
+
+- **Separate Voice** splits the soundtrack into the voice and everything else
+  with BS-RoFormer (Viperx, epoch 317), as python-audio-separator runs it. The
+  new voice's clip is separated too unless *Clean up the voice clip* is off.
+- **Find Speakers** says who talks when, on the separated voice: speech by
+  energy, 1.5 s windows embedded by CAM++ (the speaker model Seed-VC already
+  ships), agglomerative clustering. No pyannote, so no Hugging Face token.
+- **Convert Voice** gives the chosen stretches the new voice. Stretches close
+  together are converted together with a little context either side, then
+  spliced back with 40 ms fades and matched to the original's loudness.
+  Everything outside them keeps its own voice.
+- **Remix Voice** lays the voice back over the background.
+
+**Three engines**, picked in a listening bake-off on 2026-11-30 (six models,
+three clips, Ramsay/Watson sources to Freeman/Watson/Attenborough):
+
+| Engine | Peak VRAM | 13 s clip | Licence |
+| --- | --- | --- | --- |
+| Seed-VC v2 (default) | 3.0 GB | ~20 s | GPL-3, repo archived |
+| Vevo2 (flow matching only) | 6.6 GB | ~35 s | weights CC BY-NC-ND 4.0: non-commercial |
+| Seed-VC v1 (speech model) | 1.7 GB | ~13 s | GPL-3, repo archived |
+
+Seed-VC v2's style conversion and Vevo2's AR stage are not used: both
+regenerate the timing, which would break lip sync.
+
+**Who changes.** *Find the voices* runs `voice-speakers` (a tool, not in the
+picker): the clip's voice separated, then Find Speakers, whose JSON comes back
+as the run's brief. The planner shows each speaker's stretches on a timeline;
+ticking a speaker gives all of theirs the new voice, a stretch can be ticked on
+its own, moved to another speaker, or added by hand. The plan is kept whole
+(`voice.ts`) and refused if it was made on a different clip. With no plan,
+every stretch of speech changes. One voice per run: a second speaker is a
+second run on the result.
+
+**On a Character swap.** A single run splices the same nodes between Finish
+Windows' sound and Create Video. A chained swap never converts its segments:
+the clip's sound is converted once by an audio-only Voice swap run
+(`audio_only`, tagged `voice` in the project), and both joins lay that under
+the segments instead of the clip's own, cut by time as before.
+
+**Weights** download on first use into `models/sorant_voice` (about 8.7 GB for
+all three engines and the separator): Plachta/Seed-VC, Plachta/ASTRAL-quantization,
+funasr/campplus, openai/whisper-small, facebook/hubert-large-ll60k,
+nvidia/bigvgan_v2_22khz_80band_256x, RMSnow/Vevo2 (tokenizer, FM and vocoder
+only), OpenAI's whisper medium, and 1Mohammad/model_bs_roformer.
 
 ## Extend
 

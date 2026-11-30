@@ -4,6 +4,7 @@ import { ChevronRight, Dices, Pin } from "lucide-react";
 import { useMemo, useState } from "react";
 import { AudioUpload } from "@/components/ui/audio-upload";
 import { BoxPicker, inputVideoUrl } from "@/components/ui/box-picker";
+import { VoicePlanner } from "@/components/ui/voice-planner";
 import { MaskCheck } from "@/components/ui/mask-check";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
@@ -524,6 +525,19 @@ export function Control({
         </Field>
       );
     }
+
+    case "speakers":
+      return (
+        <Field id={id} label={param.label} help={param.help} hint={param.hint} note={note} error={error}>
+          <VoicePlanner
+            on={param.on}
+            values={values ?? {}}
+            value={String(value ?? "")}
+            onChange={(next) => onChange(param.id, next)}
+            disabled={readOnly}
+          />
+        </Field>
+      );
 
     // Filled in by whichever control measures it — see `measures` on the video
     // param. Nothing to draw.

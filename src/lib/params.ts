@@ -7,6 +7,7 @@ import {
 } from "@/lib/workflows/director";
 import { attachBriefPreviews } from "@/lib/workflows/brief";
 import { BOX_MAX_LENGTH, parsePick } from "@/lib/workflows/subject-box";
+import { coerceVoicePlan } from "@/lib/workflows/voice";
 import { modelLoaderIn } from "@/lib/workflows/model-chain";
 import {
   applyLocalRewrite,
@@ -202,6 +203,11 @@ function coerce(
       }
       return raw;
     }
+
+    // Written by the voice planner, never typed. Anything it could not have
+    // written is refused rather than turned into spans.
+    case "speakers":
+      return coerceVoicePlan(raw, param.label, param.id);
 
     // Filled in by a clip hand-off, never typed, but it arrives over the same
     // wire and names a file the same way a video does.

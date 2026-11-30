@@ -30,6 +30,8 @@ import {
   SUBJECT_MASK_PARAM,
 } from "@/lib/workflows/subject-box";
 import { defaultValuesFor, type ParamValue, type WorkflowSummary } from "@/lib/workflows/types";
+import { VOICE_ON_PARAM } from "@/lib/workflows/minimax-h3-swap";
+import { AUDIO_ONLY_PARAM } from "@/lib/workflows/voice-swap";
 
 /**
  * A Character swap of a clip too long for one run, as a chain of runs.
@@ -216,6 +218,10 @@ export interface LongSwapController {
   states: SegmentState[];
   /** The newest join, if one has been sent. */
   joinJob: Job | undefined;
+  /** "Change the voice too": the run converting the clip's sound, once sent. */
+  voiceJob: Job | undefined;
+  /** Send the clip's sound to be converted again, after a failed try. */
+  redoVoice: () => Promise<void>;
   /** Each segment's upscale of its current take, where it has one. */
   upscaleJobs: Array<Job | undefined>;
   /** The newest join of the upscaled segments, if one has been sent. */
@@ -363,6 +369,16 @@ export function clipRef(job: Job | undefined): string | null {
   if (!saved) return null;
   const path = saved.subfolder ? `${saved.subfolder}/${saved.filename}` : saved.filename;
   return `${path} [output]`;
+}
+
+/** A finished run's saved sound, as a file a LoadAudio node can read. */
+function soundRef(job: Job): string | null {
+  if (job.phase !== "done") return null;
+  const saved = job.outputs.find(
+    (file) => (file.type || "output") === "output" && /\.(flac|wav|mp3)$/i.test(file.filename),
+  );
+  if (!saved) return null;
+  return `${saved.subfolder ? `${saved.subfolder}/` : ""}${saved.filename} [output]`;
 }
 
 /**
@@ -545,10 +561,13 @@ export function useLongSwap({
   workflow,
   stitchWorkflow,
   upscaleWorkflow,
+  voiceWorkflow,
   jobs,
 }: {
   workflow: WorkflowSummary | undefined;
   stitchWorkflow: WorkflowSummary | undefined;
+  /** The Voice swap, for "Change the voice too" on a chain: the clip's sound, converted once. */
+  voiceWorkflow?: WorkflowSummary;
   /** Whichever workflow the Upscale button sends a clip to. */
   upscaleWorkflow: WorkflowSummary | undefined;
   jobs: JobsController;
@@ -576,7 +595,8 @@ export function useLongSwap({
     const upscales = new Map<number, Job[]>();
     const joins: Job[] = [];
     const upscaledJoins: Job[] = [];
-    if (!project) return { segments, upscales, joins, upscaledJoins };
+    const voices: Job[] = [];
+    if (!project) return { segments, upscales, joins, upscaledJoins, voices };
     const add = (map: Map<number, Job[]>, index: number, job: Job) => {
       const list = map.get(index) ?? [];
       list.push(job);
@@ -587,6 +607,7 @@ export function useLongSwap({
       if (tag?.projectId !== project.id) continue;
       if (tag.part === "join") joins.push(job);
       else if (tag.part === "upscaled-join") upscaledJoins.push(job);
+      else if (tag.part === "voice") voices.push(job);
       else if (tag.part === "scene" && tag.scene !== undefined) add(segments, tag.scene, job);
       else if (tag.part === "upscale" && tag.scene !== undefined) add(upscales, tag.scene, job);
     }
@@ -594,7 +615,8 @@ export function useLongSwap({
     for (const list of [...segments.values(), ...upscales.values()]) list.sort(newest);
     joins.sort(newest);
     upscaledJoins.sort(newest);
-    return { segments, upscales, joins, upscaledJoins };
+    voices.sort(newest);
+    return { segments, upscales, joins, upscaledJoins, voices };
   }, [project, jobs.jobs]);
 
   // A segment's newest take, unless it was redone since: then it is waiting.
@@ -614,6 +636,35 @@ export function useLongSwap({
   // joins again once the redone segments are done.
   const newestTake = segmentJobs.every(Boolean) ? Math.max(...segmentJobs.map((job) => job!.submittedAt)) : Infinity;
   const joinJob = runs.joins[0] && runs.joins[0].submittedAt >= newestTake ? runs.joins[0] : undefined;
+
+  // "Change the voice too": the clip's sound is converted once, as its own
+  // run, and both joins lay that under the segments instead of the clip's.
+  // Conversion keeps the timing, so cutting it by time works the same.
+  const wantsVoice = project?.values[VOICE_ON_PARAM] === true;
+  const voiceJob = wantsVoice ? runs.voices[0] : undefined;
+  const voiceSound = voiceJob ? soundRef(voiceJob) : null;
+  const voiceSending = useRef(false);
+  const sendVoice = useCallback(async () => {
+    if (!project || !voiceWorkflow || voiceSending.current) return;
+    voiceSending.current = true;
+    try {
+      const picks = Object.fromEntries(
+        Object.entries(project.values).filter(([id]) => id.startsWith("voice_") && id !== VOICE_ON_PARAM),
+      );
+      const promptId = await jobs.submit(
+        voiceWorkflow,
+        { ...picks, source_video: project.values.source_video, [AUDIO_ONLY_PARAM]: "1", prompt: `New voice: ${project.title}` },
+        { musicVideo: tagFor(project, "voice") },
+      );
+      if (!promptId) setError("The new voice was refused. See the message above.");
+    } finally {
+      voiceSending.current = false;
+    }
+  }, [project, voiceWorkflow, jobs, tagFor]);
+  useEffect(() => {
+    if (!wantsVoice || !voiceWorkflow || runs.voices.length > 0 || project?.planning) return;
+    void sendVoice();
+  }, [wantsVoice, voiceWorkflow, runs.voices.length, project?.planning, sendVoice]);
   // An upscale counts for a segment only while the take it was made from is
   // still that segment's newest.
   const upscaleJobs = useMemo(
@@ -808,7 +859,11 @@ export function useLongSwap({
       setError("The join workflow is not available, so the segments cannot be joined here.");
       return;
     }
-    const soundtrack = soundtrackOf(project);
+    if (wantsVoice && !voiceSound) {
+      setError("The new voice is not ready yet. The join follows once it is.");
+      return;
+    }
+    const soundtrack = wantsVoice ? voiceSound! : soundtrackOf(project);
     const clips = segmentJobs.map((job, index) => {
       const file = clipRef(job);
       if (!file) return null;
@@ -824,27 +879,28 @@ export function useLongSwap({
     try {
       const promptId = await jobs.submit(
         stitchWorkflow,
-        { scenes: JSON.stringify(clips), soundtrack: soundtrackOf(project), prompt: `Character swap: ${project.title}` },
+        { scenes: JSON.stringify(clips), soundtrack, prompt: `Character swap: ${project.title}` },
         { derivedFrom: segmentJobs[0]?.promptId, musicVideo: tagFor(project, "join") },
       );
       if (!promptId) setError("The join was refused. See the message above.");
     } finally {
       setSending(false);
     }
-  }, [project, stitchWorkflow, segmentJobs, jobs, tagFor]);
+  }, [project, stitchWorkflow, segmentJobs, jobs, tagFor, wantsVoice, voiceSound]);
 
   // Join on its own once every segment is done, once per set of takes.
   const joinedFor = useRef<string | null>(null);
   useEffect(() => {
     if (!project || !stitchWorkflow || segmentJobs.length === 0) return;
     if (!segmentJobs.every((job) => job?.phase === "done")) return;
+    if (wantsVoice && !voiceSound) return;
     const takes = segmentJobs.map((job) => job!.promptId).join(",");
     const newestTake = Math.max(...segmentJobs.map((job) => job!.submittedAt));
     const joined = joinJob !== undefined && joinJob.submittedAt >= newestTake;
     if (joined || joinedFor.current === takes) return;
     joinedFor.current = takes;
     void join();
-  }, [project, stitchWorkflow, segmentJobs, joinJob, join]);
+  }, [project, stitchWorkflow, segmentJobs, joinJob, join, wantsVoice, voiceSound]);
 
   /**
    * Send every segment without a good upscale to the Upscale workflow, at its
@@ -945,7 +1001,11 @@ export function useLongSwap({
     // Under the clip's own sound or, with no sound in it, each segment's from
     // the take it upscaled — never the upscale's copy, which comes back a few
     // milliseconds short and stutters at every join. See multiSceneStitch.
-    const soundtrack = soundtrackOf(project);
+    if (wantsVoice && !voiceSound) {
+      setError("The new voice is not ready yet.");
+      return;
+    }
+    const soundtrack = wantsVoice ? voiceSound! : soundtrackOf(project);
     const clips = upscaleJobs.map((job, index) => {
       const file = soundtrackedRef(job);
       const take = segmentJobs[index];
@@ -978,7 +1038,7 @@ export function useLongSwap({
     } finally {
       joiningUpscaled.current = false;
     }
-  }, [project, stitchWorkflow, allUpscaled, upscaleJobs, upscaleSet, segmentJobs, jobs, tagFor]);
+  }, [project, stitchWorkflow, allUpscaled, upscaleJobs, upscaleSet, segmentJobs, jobs, tagFor, wantsVoice, voiceSound]);
 
   // Join the upscales on their own once they are all done, once per set.
   useEffect(() => {
@@ -1135,6 +1195,8 @@ export function useLongSwap({
     segmentJobs,
     states,
     joinJob,
+    voiceJob,
+    redoVoice: sendVoice,
     upscaleJobs,
     upscaledJoinJob,
     earlierUpscaledJoins,

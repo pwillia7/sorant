@@ -21,6 +21,7 @@ import {
   SUBJECT_MASK_PARAM,
 } from "./subject-box";
 import type { ParamDef, ParamValue, WorkflowDef } from "./types";
+import { finalizeVoice, VOICE_PLAN_PARAM, VOICE_REFERENCE_PARAM, voiceNodes, voiceParams } from "./voice";
 
 /**
  * MiniMax H3 character swap: one person in a clip you have becomes the
@@ -629,6 +630,10 @@ const graph: ComfyGraph = {
     },
     _meta: { title: "Save Video" },
   },
+  // A new voice for the clip's sound, when asked for — see voice.ts. Taken
+  // out by `finalize` otherwise, and on a chain's segments, whose join is
+  // given the converted sound instead (use-long-swap.ts).
+  ...voiceNodes(["finish", 1]),
 };
 
 /**
@@ -839,6 +844,9 @@ function passThrough(graph: ComfyGraph, values: Record<string, ParamValue>) {
   };
   graph.save.inputs.video = ["original_video", 0];
 }
+
+/** "Change the voice too": the swap's sound given a new voice. */
+export const VOICE_ON_PARAM = "voice_on";
 
 export const swapParams: ParamDef[] = [
   {
@@ -1171,6 +1179,17 @@ export const swapParams: ParamDef[] = [
     advanced: true,
     targets: [{ node: "schedule", input: "steps" }],
   },
+  {
+    id: VOICE_ON_PARAM,
+    label: "Change the voice too",
+    type: "toggle",
+    default: false,
+    help: "Gives the speech in the clip a new voice, from a clip of that voice. The words and their timing stay, so the lips still match.",
+    group: "New voice",
+    readBy: "finalize",
+    targets: [],
+  },
+  ...voiceParams({ group: "New voice", on: [VIDEO_PARAM], revealedBy: VOICE_ON_PARAM }),
 ];
 
 export const minimaxH3Swap: WorkflowDef = {
@@ -1256,6 +1275,14 @@ export const minimaxH3Swap: WorkflowDef = {
       delete graph.decode_audio;
       delete graph.append.inputs.audio;
     }
+    // A new voice on a single run's sound. A chain's segments never take it:
+    // their join cuts the converted sound under them instead.
+    const sound = finalizeVoice(graph, values, {
+      enabled: !segment && values[VOICE_ON_PARAM] === true,
+      audio: graph.video.inputs.audio as [string, number],
+      source: String(values[VIDEO_PARAM] ?? ""),
+    });
+    if (sound) graph.video.inputs.audio = sound;
   },
   finalizeCases: [
     {
@@ -1417,6 +1444,34 @@ export const minimaxH3Swap: WorkflowDef = {
         [PASS_THROUGH_PARAM]: "1",
         [MEGAPIXELS_PARAM]: 0.75,
       },
+    },
+    {
+      name: "a new voice on a single run",
+      values: {
+        [VIDEO_PARAM]: "clip.mp4",
+        [IMAGE_PARAM]: "c.png",
+        character: "a knight",
+        [VOICE_ON_PARAM]: true,
+        [VOICE_REFERENCE_PARAM]: "freeman.wav",
+        [VOICE_PLAN_PARAM]: JSON.stringify({ source: "clip.mp4", duration: 5, segments: [{ start: 0.5, end: 3, speaker: "A", on: true }] }),
+      },
+    },
+    {
+      name: "a new voice asked for on a chain's segment, which leaves it to the join",
+      values: {
+        [VIDEO_PARAM]: "clip.mp4",
+        [IMAGE_PARAM]: "c.png",
+        character: "a knight",
+        [SEGMENT_PARAM]: "124:123:18",
+        [HISTORY_CLIP_PARAM]: "video/MiniMax_H3_swap_00001_.mp4 [output]",
+        [VOICE_ON_PARAM]: true,
+        [VOICE_REFERENCE_PARAM]: "freeman.wav",
+      },
+    },
+    {
+      name: "a new voice with no clip of it",
+      values: { [VIDEO_PARAM]: "clip.mp4", [IMAGE_PARAM]: "c.png", character: "a knight", [VOICE_ON_PARAM]: true },
+      rejects: "clip of the new voice",
     },
     {
       name: "H3's own sound",

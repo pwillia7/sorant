@@ -174,7 +174,8 @@ export interface MusicVideoTag {
   kind?: "story" | "swap" | "remix";
 }
 
-export type MusicVideoPart = "plan" | "scene" | "join" | "upscale" | "upscaled-join";
+/** "voice": a long Character swap's sound, given a new voice once for both of its joins. */
+export type MusicVideoPart = "plan" | "scene" | "join" | "upscale" | "upscaled-join" | "voice";
 
 const STORAGE_KEY = "sorant-jobs";
 
@@ -903,6 +904,7 @@ function musicVideoGroup(projectId: string, members: Job[]): MusicVideoGroup {
     join: [],
     upscale: [],
     "upscaled-join": [],
+    voice: [],
   };
   const slots = new Map<string, Job[]>();
   const untagged: Job[] = [];

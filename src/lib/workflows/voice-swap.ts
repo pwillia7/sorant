@@ -1,0 +1,239 @@
+import type { ComfyGraph } from "@/lib/comfy";
+import { ParamError } from "@/lib/params";
+import type { ParamDef, ParamValue, WorkflowDef } from "./types";
+import { finalizeVoice, VOICE_PLAN_PARAM, VOICE_REFERENCE_PARAM, voiceNodes, voiceParams } from "./voice";
+
+/**
+ * Voice swap: a clip or a sound file with the speech given another voice.
+ * See voice.ts for the nodes and the engines.
+ *
+ * A video comes back as a video — the picture untouched, the sound replaced —
+ * and a sound file as a sound file. One voice at a time: the planner chooses
+ * which stretches change, everything else keeps its own voice, and a second
+ * speaker is a second run on the result.
+ *
+ * `audio_only` makes a video's run return the sound alone. The Character
+ * swap's long clips use it: their join already cuts the clip's sound by time
+ * under every segment, so it is handed the converted sound instead.
+ */
+
+export const VOICE_SWAP_ID = "voice-swap";
+export const VOICE_SPEAKERS_ID = "voice-speakers";
+const VIDEO_PARAM = "source_video";
+const AUDIO_PARAM = "source_audio";
+export const AUDIO_ONLY_PARAM = "audio_only";
+
+/** The source half of the graph, both ways in; finalize keeps one. */
+const sourceNodes: ComfyGraph = {
+  video: {
+    class_type: "LoadVideo",
+    inputs: { file: "" },
+    _meta: { title: "Load Video (the clip)" },
+  },
+  video_parts: {
+    class_type: "GetVideoComponents",
+    inputs: { video: ["video", 0] },
+    _meta: { title: "Get Video Components" },
+  },
+  audio: {
+    class_type: "LoadAudio",
+    inputs: { audio: "" },
+    _meta: { title: "Load Audio (the sound file)" },
+  },
+};
+
+const graph: ComfyGraph = {
+  ...sourceNodes,
+  ...voiceNodes(["video_parts", 1]),
+  create: {
+    class_type: "CreateVideo",
+    inputs: { images: ["video_parts", 0], fps: ["video_parts", 2], audio: ["voice_remix", 0] },
+    _meta: { title: "Create Video (the picture, with the new sound)" },
+  },
+  save_video: {
+    class_type: "SaveVideo",
+    inputs: { video: ["create", 0], filename_prefix: "video/voice_swap", format: "auto", codec: "auto" },
+    _meta: { title: "Save Video" },
+  },
+  save_audio: {
+    class_type: "SaveAudio",
+    inputs: { audio: ["voice_remix", 0], filename_prefix: "audio/voice_swap" },
+    _meta: { title: "Save Audio" },
+  },
+};
+
+const sourceParams: ParamDef[] = [
+  {
+    id: VIDEO_PARAM,
+    label: "Clip",
+    type: "video",
+    default: "",
+    help: "The video whose voices change. The picture is kept as it is.",
+    group: "Source",
+    maxSeconds: 600,
+    targets: [{ node: "video", input: "file" }],
+  },
+  {
+    id: AUDIO_PARAM,
+    label: "Or a sound file",
+    type: "audio",
+    default: "",
+    compact: true,
+    noun: "sound file",
+    limitNote: "Speech, a podcast, a voice note. Used only when there is no clip.",
+    group: "Source",
+    hiddenBy: VIDEO_PARAM,
+    targets: [{ node: "audio", input: "audio" }],
+  },
+];
+
+/** Which source the run reads, and the file the planner's plan has to match. */
+function sourceOf(values: Record<string, ParamValue>): { kind: "video" | "audio"; file: string } {
+  const video = String(values[VIDEO_PARAM] ?? "");
+  if (video) return { kind: "video", file: video };
+  const audio = String(values[AUDIO_PARAM] ?? "");
+  if (audio) return { kind: "audio", file: audio };
+  throw new ParamError("Add a clip or a sound file to change the voice in.", VIDEO_PARAM);
+}
+
+/** Keep the source nodes of one kind; return where its sound comes from. */
+function keepSource(graph: ComfyGraph, kind: "video" | "audio"): [string, number] {
+  if (kind === "video") {
+    delete graph.audio;
+    return ["video_parts", 1];
+  }
+  delete graph.video;
+  delete graph.video_parts;
+  return ["audio", 0];
+}
+
+export const voiceSwap: WorkflowDef = {
+  id: VOICE_SWAP_ID,
+  name: "Voice swap",
+  description: "Gives the speech in a clip or sound file someone else's voice, keeping the words and their timing.",
+  /** Separation, the model load and conversion of about 15 s on a 3090. */
+  estimatedSeconds: 90,
+  hasAudio: true,
+  graph,
+  params: [
+    ...sourceParams,
+    ...voiceParams({ group: "New voice", on: [VIDEO_PARAM, AUDIO_PARAM] }),
+    {
+      id: AUDIO_ONLY_PARAM,
+      label: "Sound only",
+      type: "written",
+      default: "",
+      maxLength: 1,
+      targets: [],
+      readBy: "finalize",
+    },
+  ],
+  clipTarget: {
+    action: "voice",
+    accepts: "video",
+    sourceParam: VIDEO_PARAM,
+  },
+  finalize(graph, values) {
+    const source = sourceOf(values);
+    const audio = keepSource(graph, source.kind);
+    finalizeVoice(graph, values, { enabled: true, audio, source: source.file });
+    if (source.kind === "audio" || values[AUDIO_ONLY_PARAM] === "1") {
+      delete graph.create;
+      delete graph.save_video;
+      if (source.kind === "video") graph.voice_sep.inputs.audio = ["video_parts", 1];
+    } else {
+      delete graph.save_audio;
+    }
+  },
+  finalizeCases: [
+    { name: "a clip", values: { [VIDEO_PARAM]: "clip.mp4", [VOICE_REFERENCE_PARAM]: "freeman.wav" } },
+    { name: "a sound file", values: { [AUDIO_PARAM]: "talk.mp3", [VOICE_REFERENCE_PARAM]: "freeman.wav", voice_engine: "vevo2" } },
+    {
+      name: "a clip's sound only, for a long swap's join",
+      values: { [VIDEO_PARAM]: "clip.mp4", [VOICE_REFERENCE_PARAM]: "freeman.wav", [AUDIO_ONLY_PARAM]: "1" },
+    },
+    {
+      name: "one speaker chosen, the voice clip used as it is",
+      values: {
+        [VIDEO_PARAM]: "clip.mp4",
+        [VOICE_REFERENCE_PARAM]: "freeman.wav",
+        voice_clean_reference: false,
+        [VOICE_PLAN_PARAM]: JSON.stringify({
+          source: "clip.mp4",
+          duration: 13,
+          segments: [
+            { start: 0, end: 3.75, speaker: "A", on: true },
+            { start: 3.75, end: 6.75, speaker: "B", on: false },
+          ],
+        }),
+      },
+    },
+    {
+      name: "a plan made on another clip",
+      values: {
+        [VIDEO_PARAM]: "clip.mp4",
+        [VOICE_REFERENCE_PARAM]: "freeman.wav",
+        [VOICE_PLAN_PARAM]: JSON.stringify({ source: "other.mp4", duration: 13, segments: [{ start: 0, end: 1, speaker: "A", on: true }] }),
+      },
+      rejects: "different clip",
+    },
+    { name: "nothing to change", values: { [VOICE_REFERENCE_PARAM]: "freeman.wav" }, rejects: "Add a clip or a sound file" },
+    { name: "no new voice", values: { [VIDEO_PARAM]: "clip.mp4" }, rejects: "clip of the new voice" },
+  ],
+};
+
+/**
+ * Who talks when: the clip's voice separated, then Find Speakers. Its only
+ * product is the JSON Find Speakers writes, which lands in the run's history
+ * as a brief (`speakers:brief`), so the status route reports it like a
+ * planner's text. Run by the voice planner, not picked.
+ */
+const speakersGraph: ComfyGraph = {
+  ...sourceNodes,
+  voice_sep: voiceNodes(["video_parts", 1]).voice_sep,
+  "speakers:brief": {
+    class_type: "SorantVoiceFindSpeakers",
+    inputs: { voice: ["voice_sep", 0], expected_speakers: 0, threshold: 0.55 },
+    _meta: { title: "Speakers" },
+  },
+};
+
+export const voiceSpeakers: WorkflowDef = {
+  id: VOICE_SPEAKERS_ID,
+  name: "Find the voices",
+  description: "Finds who talks when in a clip, for the voice planner.",
+  estimatedSeconds: 25,
+  tool: true,
+  graph: speakersGraph,
+  params: [
+    ...sourceParams,
+    {
+      id: "expected_speakers",
+      label: "How many people talk",
+      type: "number",
+      default: 0,
+      min: 0,
+      max: 12,
+      help: "0 lets it decide.",
+      targets: [{ node: "speakers:brief", input: "expected_speakers" }],
+    },
+    {
+      id: "speaker_threshold",
+      label: "How readily voices are split",
+      type: "slider",
+      default: 0.55,
+      min: 0.3,
+      max: 0.8,
+      step: 0.05,
+      targets: [{ node: "speakers:brief", input: "threshold" }],
+    },
+  ],
+  finalize(graph, values) {
+    const source = sourceOf(values);
+    graph.voice_sep.inputs.audio = keepSource(graph, source.kind);
+  },
+  finalizeCases: [
+    { name: "a clip", values: { [VIDEO_PARAM]: "clip.mp4" } },
+    { name: "a sound file", values: { [AUDIO_PARAM]: "talk.mp3", expected_speakers: 2 } },
+  ],
+};

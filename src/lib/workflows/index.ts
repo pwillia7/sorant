@@ -13,6 +13,7 @@ import { multiScene } from "./multi-scene";
 import { musicVideo } from "./music-video";
 import { multiSceneStitch, musicVideoStitch } from "./music-video-stitch";
 import { upscale } from "./upscale";
+import { voiceSpeakers, voiceSwap } from "./voice-swap";
 import type { WorkflowDef, WorkflowSummary } from "./types";
 
 /**
@@ -44,10 +45,14 @@ export const WORKFLOWS: WorkflowDef[] = [
   // Last, and the only one that is not H3 and not video: a different model
   // family that happens to fit the same shape of definition.
   minimaxMusic3,
+  // Not a generator either: the speech in a clip or sound file, given another voice.
+  voiceSwap,
   // Not in the picker: the Edit button on a picture runs it. See `tool`.
   imageEdit,
   // Not in the picker: the Character swap's "Check who SAM picks" runs it.
   swapMaskCheck,
+  // Not in the picker: the voice planner runs it to find who talks when.
+  voiceSpeakers,
   // Not in the picker either: the planned videos' panel runs them to join scenes.
   musicVideoStitch,
   multiSceneStitch,

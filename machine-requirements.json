@@ -1,5 +1,5 @@
 {
-  "fingerprint": "db5c57393c70991a",
+  "fingerprint": "74c2cb3b7e800d6a",
   "comfyui": {
     "min": "0.45.0"
   },
@@ -451,7 +451,8 @@
         "minimax-h3-ref2v (style, vhs tape)",
         "minimax-h3-ref2v (turbo)",
         "minimax-h3-swap",
-        "swap-mask-check"
+        "swap-mask-check",
+        "voice-swap"
       ]
     },
     "EmptyAudio": {
@@ -600,7 +601,9 @@
         "minimax-h3-extend (style, vhs tape)",
         "minimax-h3-extend (style, vhs tape, lighter base)",
         "minimax-h3-extend (turbo)",
-        "minimax-h3-swap"
+        "minimax-h3-swap",
+        "voice-speakers",
+        "voice-swap"
       ]
     },
     "GrowMask": {
@@ -1117,8 +1120,11 @@
         "minimax-h3-ref (spectrum)",
         "minimax-h3-ref (style, vhs tape)",
         "minimax-h3-ref (turbo)",
+        "minimax-h3-swap",
         "multi-scene-stitch",
-        "music-video-stitch"
+        "music-video-stitch",
+        "voice-speakers",
+        "voice-swap"
       ]
     },
     "LoadImage": {
@@ -1177,7 +1183,9 @@
         "minimax-h3-swap",
         "multi-scene-stitch",
         "music-video-stitch",
-        "swap-mask-check"
+        "swap-mask-check",
+        "voice-speakers",
+        "voice-swap"
       ]
     },
     "LoraLoaderModelOnly": {
@@ -1741,6 +1749,16 @@
         "minimax-h3-swap"
       ]
     },
+    "SaveAudio": {
+      "inputs": [
+        "audio",
+        "filename_prefix"
+      ],
+      "optional": false,
+      "workflows": [
+        "voice-swap"
+      ]
+    },
     "SaveAudioAdvanced": {
       "inputs": [
         "audio",
@@ -1857,7 +1875,8 @@
         "minimax-h3-swap",
         "multi-scene-stitch",
         "music-video-stitch",
-        "swap-mask-check"
+        "swap-mask-check",
+        "voice-swap"
       ]
     },
     "SeedNode": {
@@ -1940,6 +1959,57 @@
       "optional": false,
       "workflows": [
         "swap-mask-check"
+      ]
+    },
+    "SorantVoiceConvert": {
+      "inputs": [
+        "clarity",
+        "engine",
+        "likeness",
+        "match_pitch",
+        "reference",
+        "spans",
+        "steps",
+        "voice"
+      ],
+      "optional": false,
+      "workflows": [
+        "minimax-h3-swap",
+        "voice-swap"
+      ]
+    },
+    "SorantVoiceFindSpeakers": {
+      "inputs": [
+        "expected_speakers",
+        "threshold",
+        "voice"
+      ],
+      "optional": false,
+      "workflows": [
+        "voice-speakers"
+      ]
+    },
+    "SorantVoiceRemix": {
+      "inputs": [
+        "background",
+        "voice",
+        "voice_gain_db"
+      ],
+      "optional": false,
+      "workflows": [
+        "minimax-h3-swap",
+        "voice-swap"
+      ]
+    },
+    "SorantVoiceSeparate": {
+      "inputs": [
+        "audio"
+      ],
+      "optional": false,
+      "workflows": [
+        "minimax-h3-swap",
+        "voice-speakers",
+        "voice-swap"
       ]
     },
     "SpectrumApplyMiniMaxH3": {

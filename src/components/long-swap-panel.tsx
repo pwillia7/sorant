@@ -746,6 +746,26 @@ export function LongSwapPanel({ swap }: { swap: LongSwapController }) {
         </p>
       ) : null}
 
+      {swap.voiceJob ? (
+        <p className="mb-4 flex flex-wrap items-center gap-2 text-[13px] text-fg-muted" role="status">
+          {swap.voiceJob.phase === "done" ? (
+            "The new voice is ready; the join lays it under the segments."
+          ) : ["error", "cancelled", "unknown"].includes(swap.voiceJob.phase) ? (
+            <>
+              <span className="text-danger">The new voice failed{swap.voiceJob.error ? `: ${swap.voiceJob.error}` : "."}</span>
+              <Button size="xs" onClick={() => void swap.redoVoice()}>
+                Try the voice again
+              </Button>
+            </>
+          ) : (
+            <>
+              <LoaderCircle {...icon} className="size-3.5 shrink-0 stroke-2 motion-safe:animate-spin" />
+              {swap.voiceJob.phase === "queued" ? "New voice queued…" : "Giving the clip's sound the new voice…"}
+            </>
+          )}
+        </p>
+      ) : null}
+
       {passed.length > 0 ? (
         <p className="mb-4 rounded-lg border border-warning/40 bg-warning/5 p-3 text-[13px] leading-relaxed text-fg" role="status">
           SAM found no one to replace in segment{passed.length > 1 ? "s" : ""} {passed.join(", ")}, so{" "}

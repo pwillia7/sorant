@@ -12,6 +12,7 @@ import {
   Shuffle,
   SlidersHorizontal,
   Sprout,
+  AudioLines,
 } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Button, buttonClasses } from "@/components/ui/button";
@@ -470,6 +471,7 @@ const CLIP_BUTTONS: Record<ClipAction, { label: string; title: string; icon: Rea
   },
   animate: { label: "Animate", title: "Make a video that starts on this picture", icon: <ImagePlay {...ICON} /> },
   illustrate: { label: "Create video", title: "Build a video around this track", icon: <Film {...ICON} /> },
+  voice: { label: "Voice", title: "Give the speech in this clip someone else's voice", icon: <AudioLines {...ICON} /> },
 };
 
 function Result({

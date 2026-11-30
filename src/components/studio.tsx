@@ -141,6 +141,11 @@ const CLIP_NOTICE: Record<ClipAction, { verb: string; detail: string }> = {
     detail:
       "The clip is loaded as the reference below — change anything you like, then generate.",
   },
+  voice: {
+    verb: "Changing the voice in",
+    detail:
+      "The clip is loaded below. Add a clip of the new voice, find the voices to choose who changes, then generate.",
+  },
   swap: {
     verb: "Swapping a character into",
     detail:
@@ -1046,6 +1051,7 @@ function Workbench({
     workflow: swapWorkflow,
     stitchWorkflow: SWAP_STITCH,
     upscaleWorkflow: workflows.find((workflow) => workflow.clipTarget?.action === "upscale"),
+    voiceWorkflow: workflows.find((workflow) => workflow.clipTarget?.action === "voice"),
     jobs,
   });
   // A Remix of a clip past one window, sent as a chain of windows and joined

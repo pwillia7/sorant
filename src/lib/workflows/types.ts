@@ -499,6 +499,19 @@ export interface BoxParam extends ParamBase {
   on: string;
 }
 
+/**
+ * Who talks when in a clip, and which of them get a new voice — the voice
+ * swap's planner. Its value is voice.ts's plan JSON, or empty for "every voice
+ * in the clip". It has no targets: the stretches it chooses become Convert's
+ * spans only once the clip is known, so the workflow's `finalize` reads it.
+ */
+export interface SpeakersParam extends ParamBase {
+  type: "speakers";
+  default: "";
+  /** The source params, video before audio, whose file the voices are found in. */
+  on: string[];
+}
+
 export type ParamDef =
   | TextParam
   | NumberParam
@@ -511,7 +524,8 @@ export type ParamDef =
   | MeasuredParam
   | CarriedParam
   | WrittenParam
-  | BoxParam;
+  | BoxParam
+  | SpeakersParam;
 
 export type ParamValue = string | number | boolean;
 
@@ -527,6 +541,7 @@ export const CLIP_ACTIONS = [
   "illustrate",
   "musicvideo",
   "animate",
+  "voice",
 ] as const;
 export type ClipAction = (typeof CLIP_ACTIONS)[number];
 
