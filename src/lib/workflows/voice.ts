@@ -29,7 +29,7 @@ import type { ParamDef, ParamValue } from "./types";
 export const VOICE_PLAN_PARAM = "voice_plan";
 export const VOICE_REFERENCE_PARAM = "voice_reference";
 export const VOICE_ENGINE_PARAM = "voice_engine";
-export const VOICE_CLEAN_REFERENCE_PARAM = "voice_clean_reference";
+export const VOICE_CLEAN_UP_PARAM = "voice_clean_up";
 const PLAN_MAX_LENGTH = 60_000;
 
 export const VOICE_ENGINES = [
@@ -48,6 +48,20 @@ export const VOICE_ENGINES = [
     label: "Seed-VC v1",
     hint: "The lightest; holds loud, rough speech well",
   },
+] as const;
+
+/**
+ * What is done to the new voice's clip before it is copied, chosen in a test
+ * on 2026-11-30 (voice-swap likeness from simulated and real phone clips, both
+ * engines, three seeds): the light clean-up averaged 0.46 against 0.40 with
+ * none; the repair matched it on average and was the only one that held on
+ * the worst clip (0.42 against 0.10). See the pack's sorant_voice/enhance.py.
+ */
+export const VOICE_CLEAN_UPS = [
+  { value: "light", label: "Take out music and noise", hint: "The default: the background separated off, then a denoiser that only filters" },
+  { value: "repair", label: "Repair a phone recording", hint: "Also rebuilds the voice at studio quality (Sidon). Best for a poor phone clip or voice message" },
+  { value: "separate", label: "Take out music only", hint: "Separates the voice from music or a room, nothing more" },
+  { value: "off", label: "Use it as it is", hint: "For a clip that is already one clean voice" },
 ] as const;
 
 /** One stretch the planner shows: who it is and whether it gets the new voice. */
@@ -117,8 +131,9 @@ const round = (n: number) => Math.round(n * 1000) / 1000;
 
 /**
  * The voice nodes, reading their soundtrack from `audio`. The reference is
- * separated too by default — a clip of someone talking over music or a room
- * gives the model the room as part of the voice.
+ * separated and then cleaned up by default — a clip of someone talking over
+ * music or a room gives the model the room as part of the voice, and a phone's
+ * thin, noisy sound as part of it too. See VOICE_CLEAN_UPS.
  */
 export function voiceNodes(audio: [string, number]): ComfyGraph {
   return {
@@ -137,11 +152,16 @@ export function voiceNodes(audio: [string, number]): ComfyGraph {
       inputs: { audio: ["voice_ref", 0] },
       _meta: { title: "Separate Voice (the new voice's clip)" },
     },
+    voice_ref_clean: {
+      class_type: "SorantVoiceCleanUp",
+      inputs: { voice: ["voice_ref_sep", 0], mode: "light" },
+      _meta: { title: "Clean Up Voice (the new voice's clip)" },
+    },
     voice_convert: {
       class_type: "SorantVoiceConvert",
       inputs: {
         voice: ["voice_sep", 0],
-        reference: ["voice_ref_sep", 0],
+        reference: ["voice_ref_clean", 0],
         engine: "seedvc2",
         spans: "",
         steps: 30,
@@ -214,11 +234,12 @@ export function voiceParams({
       targets: [],
     },
     {
-      id: VOICE_CLEAN_REFERENCE_PARAM,
+      id: VOICE_CLEAN_UP_PARAM,
       label: "Clean up the voice clip",
-      type: "toggle",
-      default: true,
-      help: "Takes music and noise out of the new voice's clip before it is copied. Turn off for a clip that is already only the voice.",
+      type: "select",
+      default: "light",
+      options: VOICE_CLEAN_UPS.map(({ value, label, hint }) => ({ value, label, help: hint })),
+      help: "How much to fix the new voice's clip before it is copied. A phone recording or voice message does best with one of the clean-ups; a studio-clean clip can be used as it is.",
       group,
       advanced: true,
       ...shown,
@@ -289,9 +310,18 @@ export function finalizeVoice(
   }
   graph.voice_sep.inputs.audio = audio;
   graph.voice_convert.inputs.spans = voiceSpans(values, source);
-  if (values[VOICE_CLEAN_REFERENCE_PARAM] === false) {
+  const cleanUp = String(values[VOICE_CLEAN_UP_PARAM] ?? "light");
+  if (cleanUp === "off") {
     delete graph.voice_ref_sep;
+    delete graph.voice_ref_clean;
     graph.voice_convert.inputs.reference = ["voice_ref", 0];
+  } else if (cleanUp === "separate") {
+    delete graph.voice_ref_clean;
+    graph.voice_convert.inputs.reference = ["voice_ref_sep", 0];
+  } else if (cleanUp === "light" || cleanUp === "repair") {
+    graph.voice_ref_clean.inputs.mode = cleanUp;
+  } else {
+    throw new ParamError("That clean-up is not one this offers.", VOICE_CLEAN_UP_PARAM);
   }
   return ["voice_remix", 0];
 }

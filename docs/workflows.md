@@ -430,6 +430,20 @@ card with a video model:
   together are converted together with a little context either side, then
   spliced back with 40 ms fades and matched to the original's loudness.
   Everything outside them keeps its own voice.
+- **Clean Up Voice** repairs the new voice's clip after its music is
+  separated off, chosen under *Clean up the voice clip*: **Take out music and
+  noise** (the default: ClearerVoice's MossFormer2 SE 48K, a denoising mask that
+  never invents a voice), **Repair a phone recording** (that, then Sidon v0.1,
+  which rebuilds the voice at 48 kHz from w2v-BERT features), **Take out music
+  only**, or **Use it as it is**. Picked in a test on 2026-11-30 of Sidon,
+  UniPASE, LavaSR, ClearerVoice and chains, scored by the voice swap each
+  produced on simulated phone clips (AMR codec; a noisy, echoey phone mic) and a
+  real AMR voice message, both engines, three seeds: the swap's likeness to the
+  real person averaged 0.46 after the light clean-up and 0.45 after the repair,
+  against 0.40 with none; on the worst clip the repair held 0.42 where the raw
+  clip gave 0.10 and every other option fell below 0.33. UniPASE was best with
+  Seed-VC (0.48) but turned Vevo2's output into someone else (0.31); LavaSR,
+  bandwidth only, did not help.
 - **Remix Voice** lays the voice back over the background.
 
 **Three engines**, picked in a listening bake-off on 2026-11-30 (six models,
@@ -463,7 +477,7 @@ the segments instead of the clip's own, cut by time as before.
 all three engines and the separator): Plachta/Seed-VC, Plachta/ASTRAL-quantization,
 funasr/campplus, Wespeaker/wespeaker-voxceleb-campplus-LM, openai/whisper-small, facebook/hubert-large-ll60k,
 nvidia/bigvgan_v2_22khz_80band_256x, RMSnow/Vevo2 (tokenizer, FM and vocoder
-only), OpenAI's whisper medium, and 1Mohammad/model_bs_roformer.
+only), OpenAI's whisper medium, 1Mohammad/model_bs_roformer, and for the clean-up alibabasglab/MossFormer2_SE_48K (0.2 GB) and sarulab-speech/sidon-v0.1 (1 GB, CUDA TorchScript, so the repair needs an NVIDIA GPU).
 
 ## Extend
 

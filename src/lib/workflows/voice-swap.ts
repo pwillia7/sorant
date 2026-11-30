@@ -160,7 +160,7 @@ export const voiceSwap: WorkflowDef = {
       values: {
         [VIDEO_PARAM]: "clip.mp4",
         [VOICE_REFERENCE_PARAM]: "freeman.wav",
-        voice_clean_reference: false,
+        voice_clean_up: "off",
         [VOICE_PLAN_PARAM]: JSON.stringify({
           source: "clip.mp4",
           duration: 13,
@@ -180,6 +180,8 @@ export const voiceSwap: WorkflowDef = {
       },
       rejects: "different clip",
     },
+    { name: "a phone clip of the new voice, repaired", values: { [VIDEO_PARAM]: "clip.mp4", [VOICE_REFERENCE_PARAM]: "message.m4a", voice_clean_up: "repair" } },
+    { name: "the voice clip's music taken out, nothing more", values: { [AUDIO_PARAM]: "talk.mp3", [VOICE_REFERENCE_PARAM]: "freeman.wav", voice_clean_up: "separate" } },
     { name: "nothing to change", values: { [VOICE_REFERENCE_PARAM]: "freeman.wav" }, rejects: "Add a clip or a sound file" },
     { name: "no new voice", values: { [VIDEO_PARAM]: "clip.mp4" }, rejects: "clip of the new voice" },
   ],

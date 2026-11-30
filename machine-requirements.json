@@ -1,5 +1,5 @@
 {
-  "fingerprint": "74c2cb3b7e800d6a",
+  "fingerprint": "baccea039117a0ef",
   "comfyui": {
     "min": "0.45.0"
   },
@@ -1959,6 +1959,17 @@
       "optional": false,
       "workflows": [
         "swap-mask-check"
+      ]
+    },
+    "SorantVoiceCleanUp": {
+      "inputs": [
+        "mode",
+        "voice"
+      ],
+      "optional": false,
+      "workflows": [
+        "minimax-h3-swap",
+        "voice-swap"
       ]
     },
     "SorantVoiceConvert": {
