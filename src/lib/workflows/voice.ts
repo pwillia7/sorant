@@ -10,7 +10,9 @@ import type { ParamDef, ParamValue } from "./types";
  * The work is the Sorant voice pack's (`comfyui-sorant-voice`): Separate splits
  * the soundtrack into the voice and everything else (BS-RoFormer), Convert gives
  * the chosen stretches of the voice the new one, and Remix lays it back over the
- * background. Find Speakers says who talks when, for the planner. Each runs its
+ * background. Find Speakers says who talks when, for the planner, and Replace
+ * Sound puts the result on the clip with its picture copied, never decoded, so
+ * a clip of any length fits in memory. Each runs its
  * models in a worker process of its own, so they never share the card with a
  * video model, and its weights download on first use into `models/sorant_voice`.
  *
