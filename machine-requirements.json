@@ -1,5 +1,5 @@
 {
-  "fingerprint": "8cd645b07821215b",
+  "fingerprint": "a9460e1e41b96d84",
   "comfyui": {
     "min": "0.45.0"
   },
@@ -451,8 +451,7 @@
         "minimax-h3-ref2v (style, vhs tape)",
         "minimax-h3-ref2v (turbo)",
         "minimax-h3-swap",
-        "swap-mask-check",
-        "voice-swap"
+        "swap-mask-check"
       ]
     },
     "EmptyAudio": {
@@ -601,9 +600,7 @@
         "minimax-h3-extend (style, vhs tape)",
         "minimax-h3-extend (style, vhs tape, lighter base)",
         "minimax-h3-extend (turbo)",
-        "minimax-h3-swap",
-        "voice-speakers",
-        "voice-swap"
+        "minimax-h3-swap"
       ]
     },
     "GrowMask": {
@@ -1184,7 +1181,6 @@
         "multi-scene-stitch",
         "music-video-stitch",
         "swap-mask-check",
-        "voice-speakers",
         "voice-swap"
       ]
     },
@@ -2024,6 +2020,16 @@
       "workflows": [
         "minimax-h3-swap (Change the voice too)",
         "voice-speakers",
+        "voice-swap"
+      ]
+    },
+    "SorantVoiceSoundtrack": {
+      "inputs": [
+        "audio",
+        "video"
+      ],
+      "optional": false,
+      "workflows": [
         "voice-swap"
       ]
     },

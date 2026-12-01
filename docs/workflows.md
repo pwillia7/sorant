@@ -474,6 +474,17 @@ card with a video model:
   Seed-VC (0.48) but turned Vevo2's output into someone else (0.31); LavaSR,
   bandwidth only, did not help.
 - **Remix Voice** lays the voice back over the background.
+- **Replace Sound** puts the new soundtrack on the clip with the picture's
+  packets copied as they are. A clip's sound is read by ComfyUI's own Load
+  Audio straight from the video file. Until 2026-12-01 both went through Get
+  Video Components and Create Video, which hold every frame as float32 (25 MB a
+  frame at 1080p): a 4.5-minute 1968×1080 clip asked for 158 GB and failed
+  before a word was heard, in *Find the voices* as well as the swap. Copying
+  the picture takes 4 s for that clip and about 450 MB. A picture an MP4 cannot
+  carry (ProRes, VP8) is re-encoded to H.264 a frame at a time. It runs in the
+  worker, so an FFmpeg abort (see the AAC encoder's assert under Music video)
+  fails the node and falls back to MP3, then Opus, instead of taking ComfyUI
+  down.
 
 **Three engines**, picked in a listening bake-off on 2026-11-30 (six models,
 three clips, Ramsay/Watson sources to Freeman/Watson/Attenborough). The bake-off's listening

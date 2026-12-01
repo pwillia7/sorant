@@ -47,7 +47,8 @@ state to keep.
 
 Every node the graphs use comes from ComfyUI or a third-party pack, except
 Voice swap's: `SorantVoiceSeparate`, `SorantVoiceFindSpeakers`,
-`SorantVoiceConvert`, `SorantVoiceCleanUp` and `SorantVoiceRemix` are in
+`SorantVoiceConvert`, `SorantVoiceCleanUp`, `SorantVoiceRemix` and
+`SorantVoiceSoundtrack` are in
 [comfyui-sorant-voice](https://github.com/pwillia7/comfyui-sorant-voice), a
 separate repo (GPL-3, because it vendors Seed-VC). Each node runs its models in
 a worker process with ComfyUI's own Python, so the vendored code's top-level

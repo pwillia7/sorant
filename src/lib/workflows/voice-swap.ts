@@ -23,17 +23,17 @@ const VIDEO_PARAM = "source_video";
 const AUDIO_PARAM = "source_audio";
 export const AUDIO_ONLY_PARAM = "audio_only";
 
-/** The source half of the graph, both ways in; finalize keeps one. */
+/**
+ * The source half of the graph, both ways in; finalize keeps one. A clip's
+ * sound is read by Load Audio straight from the file: Get Video Components
+ * would decode every frame first, 25 MB each at 1080p, and a four-minute clip
+ * ran out of memory before a word was heard.
+ */
 const sourceNodes: ComfyGraph = {
-  video: {
-    class_type: "LoadVideo",
-    inputs: { file: "" },
-    _meta: { title: "Load Video (the clip)" },
-  },
-  video_parts: {
-    class_type: "GetVideoComponents",
-    inputs: { video: ["video", 0] },
-    _meta: { title: "Get Video Components" },
+  video_sound: {
+    class_type: "LoadAudio",
+    inputs: { audio: "" },
+    _meta: { title: "Load Audio (the clip's sound)" },
   },
   audio: {
     class_type: "LoadAudio",
@@ -43,16 +43,23 @@ const sourceNodes: ComfyGraph = {
 };
 
 const graph: ComfyGraph = {
+  video: {
+    class_type: "LoadVideo",
+    inputs: { file: "" },
+    _meta: { title: "Load Video (the clip)" },
+  },
   ...sourceNodes,
-  ...voiceNodes(["video_parts", 1]),
-  create: {
-    class_type: "CreateVideo",
-    inputs: { images: ["video_parts", 0], fps: ["video_parts", 2], audio: ["voice_remix", 0] },
-    _meta: { title: "Create Video (the picture, with the new sound)" },
+  ...voiceNodes(["video_sound", 0]),
+  // The picture's packets copied as they are, with the new sound: no frame is
+  // decoded, so a clip of any length fits.
+  soundtrack: {
+    class_type: "SorantVoiceSoundtrack",
+    inputs: { video: ["video", 0], audio: ["voice_remix", 0] },
+    _meta: { title: "Replace Sound (the picture, with the new sound)" },
   },
   save_video: {
     class_type: "SaveVideo",
-    inputs: { video: ["create", 0], filename_prefix: "video/voice_swap", format: "auto", codec: "auto" },
+    inputs: { video: ["soundtrack", 0], filename_prefix: "video/voice_swap", format: "auto", codec: "auto" },
     _meta: { title: "Save Video" },
   },
   save_audio: {
@@ -62,7 +69,8 @@ const graph: ComfyGraph = {
   },
 };
 
-const sourceParams: ParamDef[] = [
+/** The clip and the sound file. `withPicture` when the graph loads the clip's picture too. */
+const sourceParams = (withPicture: boolean): ParamDef[] => [
   {
     id: VIDEO_PARAM,
     label: "Clip",
@@ -74,7 +82,10 @@ const sourceParams: ParamDef[] = [
     // Only the sound is worked on; the picture is copied as it is.
     maxShortEdge: 2160,
     maxLongEdge: 3840,
-    targets: [{ node: "video", input: "file" }],
+    targets: [
+      ...(withPicture ? [{ node: "video", input: "file" }] : []),
+      { node: "video_sound", input: "audio" },
+    ],
   },
   {
     id: AUDIO_PARAM,
@@ -103,10 +114,10 @@ function sourceOf(values: Record<string, ParamValue>): { kind: "video" | "audio"
 function keepSource(graph: ComfyGraph, kind: "video" | "audio"): [string, number] {
   if (kind === "video") {
     delete graph.audio;
-    return ["video_parts", 1];
+    return ["video_sound", 0];
   }
   delete graph.video;
-  delete graph.video_parts;
+  delete graph.video_sound;
   return ["audio", 0];
 }
 
@@ -119,7 +130,7 @@ export const voiceSwap: WorkflowDef = {
   hasAudio: true,
   graph,
   params: [
-    ...sourceParams,
+    ...sourceParams(true),
     ...voiceParams({ group: "New voice", on: [VIDEO_PARAM, AUDIO_PARAM] }),
     {
       id: AUDIO_ONLY_PARAM,
@@ -141,9 +152,9 @@ export const voiceSwap: WorkflowDef = {
     const audio = keepSource(graph, source.kind);
     finalizeVoice(graph, values, { enabled: true, audio, source: source.file });
     if (source.kind === "audio" || values[AUDIO_ONLY_PARAM] === "1") {
-      delete graph.create;
+      delete graph.video;
+      delete graph.soundtrack;
       delete graph.save_video;
-      if (source.kind === "video") graph.voice_sep.inputs.audio = ["video_parts", 1];
     } else {
       delete graph.save_audio;
     }
@@ -195,7 +206,7 @@ export const voiceSwap: WorkflowDef = {
  */
 const speakersGraph: ComfyGraph = {
   ...sourceNodes,
-  voice_sep: voiceNodes(["video_parts", 1]).voice_sep,
+  voice_sep: voiceNodes(["video_sound", 0]).voice_sep,
   "speakers:brief": {
     class_type: "SorantVoiceFindSpeakers",
     inputs: { voice: ["voice_sep", 0], expected_speakers: 0, threshold: 0.55 },
@@ -211,7 +222,7 @@ export const voiceSpeakers: WorkflowDef = {
   tool: true,
   graph: speakersGraph,
   params: [
-    ...sourceParams,
+    ...sourceParams(false),
     {
       id: "expected_speakers",
       label: "How many people talk",
