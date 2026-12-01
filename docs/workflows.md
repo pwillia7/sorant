@@ -446,6 +446,19 @@ card with a video model:
   Not the causes of garbling, tested: diffusion steps, likeness, fp32, cleaning
   the source voice first, the original voice bleeding into the background (24 dB
   down), and Seed-VC's 44.1 kHz pitch-following model (worse).
+- **The voice clip is trimmed first** (`trim_reference` on Convert, on by
+  default): its pauses are cut, and a clip with more than 20 s of speech keeps
+  the 20 s that sound most like the whole of it. Seed-VC v1 puts the clip and
+  the speech it converts in one 30 s working space, so pauses cost room: on a
+  shouted two-person argument, Whisper's word error fell from 31% to 21% (worst
+  of five seeds 37% to 28%), and with a 42 s phone message as the voice clip
+  each run took 14 s instead of 23, at the same likeness.
+- **Voice seed** fixes the models' random noise, so a run can be repeated. Over
+  five seeds, likeness and word error moved very little from run to run: what
+  varies is line by line, with short, shouted or overlapping lines worst.
+  Convert can also make several takes of each stretch and keep the one that
+  best keeps the words and the voice (`takes`); tested at 3, it cost 2 to 3
+  times as long and did not reliably do better, so the app leaves it at 1.
 - **Clean Up Voice** repairs the new voice's clip after its music is
   separated off, chosen under *Clean up the voice clip*: **Take out music and
   noise** (the default: ClearerVoice's MossFormer2 SE 48K, a denoising mask that

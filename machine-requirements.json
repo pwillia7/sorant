@@ -1,5 +1,5 @@
 {
-  "fingerprint": "8ba256d4cc231676",
+  "fingerprint": "8cd645b07821215b",
   "comfyui": {
     "min": "0.45.0"
   },
@@ -1981,8 +1981,10 @@
         "match_pitch",
         "polish",
         "reference",
+        "seed",
         "spans",
         "steps",
+        "trim_reference",
         "voice"
       ],
       "optional": false,
