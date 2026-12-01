@@ -68,7 +68,8 @@ in seconds, or SeedVR2 if you have the time), and **Voice swap**: the speech in
 a clip or a sound file given someone else's voice, copied from a short clip of
 them, with the words and their timing kept so the lips still match. It finds who
 talks when, so you choose whose voice changes, and it can repair a phone
-recording or voice message of the new voice before copying it. It runs on Seed-VC
+recording or voice message of the new voice before copying it; the new lines
+are polished, and the voice clip's pauses are cut, by default. It runs on Seed-VC
 or Vevo2 through this project's own
 [Sorant voice](https://github.com/pwillia7/comfyui-sorant-voice) node pack.
 
@@ -297,7 +298,9 @@ Short walkthroughs, one per workflow.
 - **Voice swap changes one voice per run.** For a second speaker, run it again
   on the result. Finding who talks when is a starting point to correct: two
   people talking at once get one label, and shouting can split one voice in
-  two. See [Voice swap](docs/workflows.md#voice-swap).
+  two. How well a line comes out depends mostly on the line: short, shouted
+  or overlapping ones are the roughest, and running it again changes little.
+  See [Voice swap](docs/workflows.md#voice-swap).
 
 More detail in [Working on Soran’t](docs/development.md#known-limits).
 
