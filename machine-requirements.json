@@ -397,6 +397,13 @@
       ],
       "optional": false,
       "workflows": [
+        "minimax-h3-extend",
+        "minimax-h3-extend (4-step)",
+        "minimax-h3-extend (sage)",
+        "minimax-h3-extend (spectrum)",
+        "minimax-h3-extend (style, vhs tape)",
+        "minimax-h3-extend (style, vhs tape, lighter base)",
+        "minimax-h3-extend (turbo)",
         "multi-scene-stitch",
         "music-video-stitch"
       ]
@@ -1186,6 +1193,13 @@
       ],
       "optional": false,
       "workflows": [
+        "minimax-h3-extend",
+        "minimax-h3-extend (4-step)",
+        "minimax-h3-extend (sage)",
+        "minimax-h3-extend (spectrum)",
+        "minimax-h3-extend (style, vhs tape)",
+        "minimax-h3-extend (style, vhs tape, lighter base)",
+        "minimax-h3-extend (turbo)",
         "minimax-h3-swap",
         "multi-scene-stitch",
         "music-video-stitch",
@@ -2614,6 +2628,13 @@
       ],
       "optional": false,
       "workflows": [
+        "minimax-h3-extend",
+        "minimax-h3-extend (4-step)",
+        "minimax-h3-extend (sage)",
+        "minimax-h3-extend (spectrum)",
+        "minimax-h3-extend (style, vhs tape)",
+        "minimax-h3-extend (style, vhs tape, lighter base)",
+        "minimax-h3-extend (turbo)",
         "minimax-h3-swap",
         "swap-mask-check"
       ]

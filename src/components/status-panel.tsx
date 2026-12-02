@@ -1,11 +1,12 @@
 "use client";
 
-import type { Health } from "@/components/connection-pill";
-import { useState } from "react";
+import { HEALTH_REFRESH_EVENT, type Health } from "@/components/connection-pill";
+import { useEffect, useRef, useState } from "react";
 import { updateWhere, type Updates } from "@/components/update-badge";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { Dot } from "@/components/ui/panel";
+import { api } from "@/lib/client";
 import type { CompatReport } from "@/lib/compat";
 import { COMFY_TESTED, comfyVersionStatus, olderComfyMessage } from "@/lib/comfy-version";
 import type { WorkflowSummary } from "@/lib/workflows/types";
@@ -43,6 +44,14 @@ export function StatusPanel({
     <Modal open={open} onClose={onClose} title="Status">
       <Section title="ComfyUI">
         <ComfyStatus health={health} />
+        {/* Outside ComfyStatus, which shows only "Can't reach ComfyUI" while it
+            restarts: the control has to stay mounted to say when it is back. */}
+        {health?.reachable || health?.configured !== false ? (
+          <RestartControl
+            busy={(health?.queueRunning ?? 0) + (health?.queuePending ?? 0) > 0}
+            reachable={Boolean(health?.reachable && health.authorized !== false)}
+          />
+        ) : null}
       </Section>
       <Section title="Your ComfyUI machine">
         <MachineStatus compat={compat} health={health} workflows={workflows} />
@@ -110,6 +119,97 @@ function ComfyStatus({ health }: { health: Health | null }) {
         </p>
       ) : null}
     </>
+  );
+}
+
+type RestartState = "idle" | "confirm" | "restarting" | "back" | "slow" | "failed";
+
+/**
+ * Restart ComfyUI. Over a day of runs its RAM grows past 30 GB and weight
+ * streaming slows to a crawl; a restart puts it back where it starts. Asks
+ * first, is refused while anything is running or queued (here and by the
+ * route), and then watches the health route itself — the page's own poll is
+ * every 15 s, too slow to say when it is back.
+ */
+function RestartControl({ busy, reachable }: { busy: boolean; reachable: boolean }) {
+  const [state, setState] = useState<RestartState>("idle");
+  const [error, setError] = useState<string | null>(null);
+  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  useEffect(() => () => {
+    if (timer.current) clearInterval(timer.current);
+  }, []);
+
+  const watch = () => {
+    const started = Date.now();
+    let wentDown = false;
+    timer.current = setInterval(async () => {
+      const up = await api<{ reachable: boolean; authorized?: boolean }>("/api/health")
+        .then((h) => h.reachable && h.authorized !== false)
+        .catch(() => false);
+      const elapsed = Date.now() - started;
+      if (!up) wentDown = true;
+      // Back once it has been seen down and answers again — or answers after
+      // long enough that the drop fell between two checks.
+      if (up && (wentDown || elapsed > 20_000)) {
+        clearInterval(timer.current!);
+        setState("back");
+        window.dispatchEvent(new Event(HEALTH_REFRESH_EVENT));
+      } else if (elapsed > 180_000) {
+        clearInterval(timer.current!);
+        setState("slow");
+      }
+    }, 3_000);
+  };
+
+  const restart = async () => {
+    setError(null);
+    setState("restarting");
+    try {
+      await api("/api/restart", { method: "POST" });
+      watch();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setState("failed");
+    }
+  };
+
+  return (
+    <div className="mt-3 pl-4">
+      {state === "confirm" ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <span>Restart ComfyUI now? It takes about a minute.</span>
+          <Button size="sm" variant="danger" onClick={() => void restart()}>
+            Restart
+          </Button>
+          <Button size="sm" variant="quiet" onClick={() => setState("idle")}>
+            Cancel
+          </Button>
+        </div>
+      ) : state === "restarting" ? (
+        <p className="flex items-center gap-2">
+          <Dot tone="warning" />
+          Restarting… this says when it is back.
+        </p>
+      ) : (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button size="sm" variant="secondary" disabled={busy || !reachable} onClick={() => setState("confirm")}>
+            Restart ComfyUI
+          </Button>
+          <span className="text-fg-subtle">
+            {state === "back"
+              ? "Back up, with its memory cleared."
+              : state === "slow"
+                ? "Not back after 3 minutes. Check the machine."
+                : !reachable
+                  ? "Needs ComfyUI to be reachable."
+                  : busy
+                  ? "Waits for an empty queue."
+                  : "Clears the memory a day of runs builds up."}
+          </span>
+        </div>
+      )}
+      {state === "failed" && error ? <p className="mt-1 text-danger">{error}</p> : null}
+    </div>
   );
 }
 

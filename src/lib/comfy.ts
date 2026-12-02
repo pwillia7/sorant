@@ -274,6 +274,36 @@ export async function cancelPrompt(promptId: string): Promise<boolean> {
   return true;
 }
 
+/**
+ * Restart ComfyUI, through ComfyUI-Manager's reboot route — the one way to do
+ * it over HTTP. The process exits and starts itself again with the same
+ * command line, so whatever it was launched with (a desktop shortcut, a
+ * service) brings it back. Its memory starts from nothing: a day of runs grows
+ * ComfyUI's RAM to over 30 GB, which slows everything that streams weights.
+ *
+ * The call often comes back as a dropped connection or a proxy's 502, because
+ * the server is already going down. Both count as done. A 404 on both routes
+ * means there is no Manager to ask.
+ */
+export async function restartComfy(): Promise<void> {
+  // Manager 3.x serves POST /v2/manager/reboot; older ones GET /manager/reboot.
+  for (const [path, method] of [["/v2/manager/reboot", "POST"], ["/manager/reboot", "GET"]] as const) {
+    try {
+      await comfyFetch(path, { method, timeoutMs: 15_000 });
+      return;
+    } catch (error) {
+      if (error instanceof ComfyAuthError) throw error;
+      if (error instanceof ComfyError && error.status === 404) continue;
+      // Gone mid-answer: the restart has started.
+      return;
+    }
+  }
+  throw new ComfyError(
+    "This ComfyUI has no ComfyUI-Manager, which is what restarts it over the network. Restart it on the machine itself, or install ComfyUI-Manager.",
+    501,
+  );
+}
+
 export async function systemStats(): Promise<unknown> {
   return comfyJson<unknown>("/system_stats", { timeoutMs: 8_000 });
 }

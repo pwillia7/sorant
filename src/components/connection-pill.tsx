@@ -20,6 +20,9 @@ export interface Health {
   comfyuiVersion?: string;
 }
 
+/** Dispatch on `window` to have the health checked now rather than at the next poll. */
+export const HEALTH_REFRESH_EVENT = "sorant:health-refresh";
+
 /**
  * The GPU box's health, polled slowly — it is a reassurance indicator, not
  * something to hammer the endpoint over. Held by the page and handed to both
@@ -42,9 +45,13 @@ export function useHealth(): Health | null {
 
     check();
     const id = setInterval(check, 15_000);
+    // Asked for out of turn by whatever knows the answer just changed — the
+    // restart control, the moment ComfyUI is back.
+    window.addEventListener(HEALTH_REFRESH_EVENT, check);
     return () => {
       cancelled = true;
       clearInterval(id);
+      window.removeEventListener(HEALTH_REFRESH_EVENT, check);
     };
   }, []);
 

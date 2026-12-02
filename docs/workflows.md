@@ -355,7 +355,7 @@ swap.
 - **Upscaling a chained swap** works as a music video's does: once it is
   joined, the panel offers **Upscale the video** at 1080 px or 4K and 24 or
   48 fps with RTX Video. Each segment goes through [Upscale](#upscale) on its
-  own — Upscale takes a minute at most and a swap runs to eight, and a failed
+  own — a swap runs to eight minutes, and a failed
   segment then costs only its own upscale — and once they are all done the
   upscaled segments are joined by the same `multi-scene-stitch`, reading each
   upscale's file with sound, into a second video beside the first. The
@@ -607,6 +607,23 @@ The rest of the graph is the same either way:
   reassembly by hand, and from the latents each time, since the result saves a
   tail of its own.
 
+**A clip over 20 seconds is never decoded whole.** 126 reads every frame as
+float32, about 12 MB a frame at H3's largest size, and 131/137 re-encode all of
+them with the new part, which is why uploads stopped at 20 s. Past that (the
+browser measures the clip into `clip_seconds`), `finalize` switches to a file
+path. ComfyUI's own `LoadVideo` (160) holds the clip as a file. `Trim Video`
+(161) at a start of −1 s keeps only its last second, which `GetVideoComponents`
+(162) decodes for 128's last frame. The new part becomes a video of its own
+(137), and `ConcatenateVideo` (164) joins the clip to it as encoded video,
+streamed packet by packet like the music video's stitch. A clip with no sound
+gets one soundtrack over the join (silence, then the new part's) through
+`complete_audio`, because the join keeps the first clip's sound layout. Clips
+up to 20 s still take the VHS path: ComfyUI's loader reads a browser
+recording's fragmented MP4 as a single frame, and those recordings are short.
+Tested 2026-12-02 on a 23 s music video: 23 s became 28.17 s, the same size,
+with sound, the seam carrying on from the last frame, in 123 s. Clips go up to
+ten minutes.
+
 Two consequences worth knowing before changing anything:
 
 - **Duration times the addition, not the result.** Ask for 5 seconds on a
@@ -684,6 +701,28 @@ drift. What holds them together is the plan.
    wrong on four plans in six and came back as broken JSON; a shot written
    alone is plain text with nothing to parse. Each scene's outline line can be
    edited in the panel and just that shot rewritten.
+
+   **Where the singing is** is measured before the plan, unless *Instrumental*
+   is on. The planner can't hear the song: left to guess, it wrote "sings" into
+   every scene, and H3 follows the prompt over the track. A fully instrumental
+   17 s intro came back sung through, and loudness tricks in the browser were
+   little better than guessing. So the song goes through Voice swap's *Find
+   the voices* tool (`voice-speakers`: the voice pack's BS-RoFormer, then Find
+   Speakers), whose stretches of "speech" on the separated vocal are the sung
+   stretches (`src/lib/music-video/vocals.ts`). On a separated vocal an
+   instrumental stretch is close to digital silence, −90 to −120 dB against −20
+   to −45 while anyone sings, and on three Music 3 songs the stretches matched
+   where Whisper hears words. Each scene's line in the scene list then says
+   "no vocal", "vocal throughout" or "vocal only at 1.1–6.5 s of the scene".
+   The planner writes a no-vocal scene as instrumental. The arriving plan holds
+   *Sings* off on any scene under 15% vocal, whatever the reply says, as the
+   Instrumental switch does for all of them. A singing scene with a partial
+   vocal is written to sing only while it is heard. On a song with a 63–79 s
+   break, the two scenes inside it came back instrumental and every scene with
+   a vocal sang (2026-12-02). It takes about a minute for a two-minute song.
+   Without the voice pack, or if the run fails, the plan goes ahead on the
+   planner's guess as before. The measurement shows under each scene's Sings
+   switch.
 4. **The scenes** render as Reference to Video runs, the song under each one.
    A scene renders from the video's pictures unless it is given its own under
    **Pictures** — someone who appears only there, a place, a prop. Its own
@@ -1435,7 +1474,9 @@ alongside a lower `top_k`; Sampler CFG is the one to leave alone.
 
 Makes a finished clip larger and sharper, up to 4K, and keeps its sound. Open
 it from a result's **Upscale** button, or pick it in the workflow list and
-attach any clip up to 1080×1920 and a minute long. **Upscaler** picks how: RTX
+attach any clip up to 1080×1920 and ten minutes long (a minute until
+v0.38.0; it always ran in batches, so length costs time, not memory: a 70 s
+clip to 1080 px came out whole on 2026-12-02). **Upscaler** picks how: RTX
 Video, the default, or SeedVR2's 7B or 3B, which are labelled very slow. The
 graph holds both, and `finalize` deletes whichever was not chosen. The time
 estimate is learned per upscaler (`estimateBy`), since one takes seconds and

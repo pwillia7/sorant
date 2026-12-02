@@ -56,12 +56,15 @@ import {
   PLAN_BRIEF,
   sceneJoins,
   sceneLengths,
+  noVocal,
   splitSong,
   storyLengths,
+  vocalsIn,
   storyWindows,
   asTakes,
   type PlannedKind,
 } from "@/lib/music-video/scenes";
+import { findVocals } from "@/lib/music-video/vocals";
 import { FPS } from "@/lib/workflows/minimax-common";
 import type { RunModes } from "@/lib/workflows/modes";
 import { defaultValuesFor, type ParamValue, type WorkflowSummary } from "@/lib/workflows/types";
@@ -92,6 +95,7 @@ const STORAGE_KEYS: Record<PlannedKind, string> = {
 export type MusicVideoStep =
   | "idle"
   | "cutting"
+  | "listening"
   | "planning"
   | "planned"
   | "rendering"
@@ -366,7 +370,7 @@ export function useMusicVideo({
   online,
 }: Options): MusicVideoController {
   const [project, setProject] = useState<MusicVideoProject | null>(() => readProject(kind));
-  const [busy, setBusy] = useState<"cutting" | null>(null);
+  const [busy, setBusy] = useState<"cutting" | "listening" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => writeProject(kind, project), [kind, project]);
@@ -534,7 +538,7 @@ export function useMusicVideo({
           : {}),
         // An instrumental is told to the planner, and held here too: it
         // cannot hear the song, and its guess is what this switch overrules.
-        ...(project.values[INSTRUMENTAL_PARAM] === true ? { sings: false } : {}),
+        ...(project.values[INSTRUMENTAL_PARAM] === true || noVocal(scene) ? { sings: false } : {}),
         // And a story with the dialogue off, for one stray line.
         ...(project.kind === "story" && project.values.dialogue === false ? { lines: "" } : {}),
       }));
@@ -809,7 +813,7 @@ export function useMusicVideo({
             ? { lines: project.values.dialogue === false ? "" : line.lines }
             : {
                 part: line.part || scene.part,
-                sings: project.values[INSTRUMENTAL_PARAM] === true ? false : line.sings,
+                sings: project.values[INSTRUMENTAL_PARAM] === true || noVocal(scene) ? false : line.sings,
               }),
         };
       }),
@@ -940,12 +944,19 @@ export function useMusicVideo({
       if (!response.ok) throw new Error("Could not load the song to cut it.");
       const analysis = await analyseSong(await response.arrayBuffer());
 
-      const windows = splitSong(
+      let windows = splitSong(
         analysis.seconds,
         analysis.onsets,
         sceneLengths(values),
         analysis.loudness,
       );
+      // Where the singing is, unless the user has said there is none. See
+      // vocals.ts; a failure plans on the planner's guess, as before.
+      if (values[INSTRUMENTAL_PARAM] !== true) {
+        setBusy("listening");
+        const sung = await findVocals(song);
+        if (sung) windows = windows.map((window) => ({ ...window, vocals: vocalsIn(window, sung) }));
+      }
 
       const next: MusicVideoProject = {
         id: Date.now().toString(36),

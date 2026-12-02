@@ -450,9 +450,53 @@ const graph: ComfyGraph = {
     _meta: { title: "Empty Audio (silent source)" },
   },
 
+  // A long source: past `LONG_SOURCE_SECONDS` the clip is never decoded whole.
+  //
+  // 126 reads every frame of the clip as float32 — 12 MB a frame at H3's
+  // largest size, so 20 s is 6 GB — and 131/137 re-encode all of them with
+  // the new part. Over 20 s, 160 loads the clip as a file and 161 keeps only
+  // its last second, which is all 128 needs. The new part becomes a video of
+  // its own (137) and 164 joins the clip to it as encoded video, streamed a
+  // packet at a time, the way the music video's stitch joins its scenes. Kept
+  // for longer clips only: 126 is VHS because ComfyUI's own loader reads a
+  // browser recording's fragmented MP4 as one frame, and the clips that comes
+  // up for are short.
+  "160": {
+    class_type: "LoadVideo",
+    inputs: { file: "" },
+    _meta: { title: "Load Video (long source, as a file)" },
+  },
+  "161": {
+    class_type: "Video Slice",
+    inputs: { video: ["160", 0], start_time: -1, duration: 0, strict_duration: false },
+    _meta: { title: "Trim Video (its last second)" },
+  },
+  "162": {
+    class_type: "GetVideoComponents",
+    inputs: { video: ["161", 0] },
+    _meta: { title: "Get Video Components (its last second)" },
+  },
+  "164": {
+    class_type: "ConcatenateVideo",
+    inputs: { "videos.video0": ["160", 0], "videos.video1": ["137", 0], codec: "auto" },
+    _meta: { title: "Concatenate Video (the clip, then the new part)" },
+  },
+
   // This run's own tail, so the extension can itself be extended the same way.
   ...latentTailNodes("105:14"),
 };
+
+/** The nodes only a long source uses. */
+const LONG_SOURCE = ["160", "161", "162", "164"];
+
+/**
+ * Past this a source is joined as encoded video instead of decoded frames.
+ * The length the upload control allowed before there was another way.
+ */
+const LONG_SOURCE_SECONDS = 20;
+
+/** The clip's length, measured by the browser: which way the clip is read. */
+const CLIP_SECONDS_PARAM = "clip_seconds";
 
 /** The nodes only a silent source uses, deleted when the source has sound. */
 const SILENT_SOURCE = ["153", "154"];
@@ -526,6 +570,43 @@ ${story}`;
  * would start the extension on frames that are not there.
  */
 function finalize(graph: ComfyGraph, values: Record<string, ParamValue>) {
+  seam(graph, values);
+  const seconds = Number(values[CLIP_SECONDS_PARAM]) || 0;
+  if (seconds > LONG_SOURCE_SECONDS) longSource(graph, values, seconds);
+  else for (const id of LONG_SOURCE) delete graph[id];
+}
+
+/**
+ * A long source read as a file: its last frame from its last second, and the
+ * new part joined on as encoded video. Runs after `seam`, and takes the new
+ * part's frames and sound from wherever that wired them.
+ */
+function longSource(graph: ComfyGraph, values: Record<string, ParamValue>, seconds: number) {
+  graph["128"].inputs.input = ["162", 0];
+  delete graph[VIDEO_NODE];
+  if (values[SEGMENT_ONLY_PARAM] === true) {
+    // The new part is saved on its own already; no join to make.
+    delete graph["164"];
+    return;
+  }
+  graph["137"].inputs.images = graph["131"].inputs["images.image1"];
+  graph["137"].inputs.audio = graph["135"].inputs.audio2;
+  delete graph["131"];
+  graph["138"].inputs.video = ["164", 0];
+  if (graph["154"]) {
+    // A clip with no sound: one soundtrack over the join, silence then the new
+    // part's, since the join keeps the first clip's sound layout and would
+    // otherwise drop the new part's sound.
+    graph["154"].inputs.duration = seconds;
+    delete graph["153"];
+    graph["164"].inputs.complete_audio = ["135", 0];
+  } else {
+    delete graph["135"];
+  }
+}
+
+/** Takes the latent seam when there is a tail for this clip, the last frame otherwise. */
+function seam(graph: ComfyGraph, values: Record<string, ParamValue>) {
   const source = String(values.source_video ?? "");
   const tail = String(values[TAIL_PARAM] ?? "");
 
@@ -575,9 +656,23 @@ const params: ParamDef[] = [
     type: "video",
     default: "",
     required: true,
-    help: "A clip made here carries on from its own latents; an upload, from its last frame. Up to 768×1344, 20s, 100 MB.",
+    help: "A clip made here carries on from its own latents; an upload, from its last frame. Up to 768×1344, 10 minutes, 100 MB.",
     group: "Source",
-    targets: [{ node: VIDEO_NODE, input: "video" }],
+    maxSeconds: 600,
+    measures: CLIP_SECONDS_PARAM,
+    targets: [
+      { node: VIDEO_NODE, input: "video" },
+      { node: "160", input: "file" },
+    ],
+  },
+  {
+    id: CLIP_SECONDS_PARAM,
+    label: "Clip length",
+    type: "measured",
+    default: 0,
+    group: "Source",
+    readBy: "finalize",
+    targets: [],
   },
   {
     id: TAIL_PARAM,
@@ -693,6 +788,16 @@ export const minimaxH3Extend: WorkflowDef = {
     {
       name: "a tail left over from another clip",
       values: { source_video: "upload.mp4", [TAIL_PARAM]: "clip.mp4" },
+    },
+    {
+      name: "a long generation with its latent tail",
+      values: { source_video: "clip.mp4", [TAIL_PARAM]: "clip.mp4", [CLIP_SECONDS_PARAM]: 95 },
+    },
+    { name: "a long upload, no tail", values: { source_video: "clip.mp4", [CLIP_SECONDS_PARAM]: 240 } },
+    { name: "a long silent upload", values: { source_video: "noaudio--clip.mp4", [CLIP_SECONDS_PARAM]: 61.5 } },
+    {
+      name: "a long scene carrying on, only the new part saved",
+      values: { source_video: "clip.mp4", [TAIL_PARAM]: "clip.mp4", [CLIP_SECONDS_PARAM]: 40, [SEGMENT_ONLY_PARAM]: true },
     },
     {
       name: "a scene carrying on, only the new part saved",

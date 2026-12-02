@@ -35,7 +35,7 @@ import {
   type SceneReference,
   type SceneVoice,
 } from "@/lib/music-video/project";
-import { clock, MUSIC_VIDEO_PICTURES, STORY_SCENE_SECONDS } from "@/lib/music-video/scenes";
+import { clock, MUSIC_VIDEO_PICTURES, STORY_SCENE_SECONDS, vocalNote } from "@/lib/music-video/scenes";
 import { REFERENCE_KEEP_OPTIONS } from "@/lib/workflows/minimax-common";
 import { Badge, Panel, PanelHeader } from "./ui/panel";
 import { Button, buttonClasses, Spinner } from "./ui/button";
@@ -57,6 +57,7 @@ import { NumberInput, Segmented, Select, TextArea, TextInput, Toggle } from "./u
 const STEP_HINT: Record<MusicVideoController["step"], string> = {
   idle: "Add the song and an idea, then plan the video.",
   cutting: "Cutting the song on its beats…",
+  listening: "Listening for where the singing is…",
   planning: "Writing a scene for every cut…",
   planned: "Read the scenes through and change any you like, then render them.",
   rendering: "Rendering — every scene is queued, and they run one after another.",
@@ -207,7 +208,7 @@ export function MusicVideoPanel({ video }: { video: MusicVideoController }) {
               variant="quiet"
               size="xs"
               onClick={video.clear}
-              disabled={step === "cutting"}
+              disabled={step === "cutting" || step === "listening"}
               title="Forget this plan. Its scenes stay in the history."
             >
               Start over
@@ -231,11 +232,13 @@ export function MusicVideoPanel({ video }: { video: MusicVideoController }) {
         <p className="mb-4 text-[13px] leading-relaxed text-fg-subtle">{video.recoveryNote}</p>
       ) : null}
 
-      {step === "cutting" || step === "planning" ? (
+      {step === "cutting" || step === "listening" || step === "planning" ? (
         <p className="flex items-center gap-2 text-[13px] text-fg-muted">
           <Spinner className="size-3.5" />
           {step === "cutting"
             ? "Finding the beats in the song."
+            : step === "listening"
+              ? "Separating the vocal to find where the singing is, so no one mouths words over the instrumental parts. About a minute for a two-minute song."
             : story
               ? project?.values.choose_scene_count === true
                 ? "The director is picking how many scenes."
@@ -757,7 +760,7 @@ function SceneOutline({
       <p id={`scene-${index}-sings-help`} className="text-[12px] leading-snug text-fg-subtle">
         {story
           ? "The shot quotes the lines word for word. Changes here take effect when the shot is rewritten."
-          : "Off for an instrumental stretch: a mouth moving to words where there is no voice looks wrong. Changes here take effect when the shot is rewritten."}
+          : `${vocalNote(scene) ? `Measured: ${vocalNote(scene)}. ` : ""}Off for an instrumental stretch: a mouth moving to words where there is no voice looks wrong. Changes here take effect when the shot is rewritten.`}
       </p>
     </div>
   );

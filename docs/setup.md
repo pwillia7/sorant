@@ -463,6 +463,26 @@ Fill in `.env.local`:
 | `GENERATION_TIMEOUT_SECONDS` | How long the UI waits on a run before giving up. Default 1800. |
 | `COMFY_BASIC_AUTH` | Optional `user:password`, if ComfyUI sits behind basic auth instead. |
 | `COMFY_AUTH_HEADER_NAME` / `_VALUE` | Optional custom auth header, for other proxies. |
+| `NIGHTLY_RESTART_HOUR` | Optional. The hour (0–23) to restart ComfyUI every night, when nothing is running or queued. Unset, it never does. See "Restarting ComfyUI" below. |
+| `NIGHTLY_RESTART_TIMEZONE` | Whose hour that is, as an IANA name such as `America/Chicago`. Default UTC. |
+| `CRON_SECRET` | Needed for the nightly restart on Vercel: any random string of 16 characters or more (`openssl rand -hex 32`). Vercel's scheduler sends it, and the restart route refuses anything without it. |
+
+### Restarting ComfyUI
+
+ComfyUI's memory grows over a day of runs. On a 64 GB machine it passed 34 GB
+after about 34 hours, and streaming weights slowed to a crawl. A restart puts
+it back. The status panel (click the connection pill) has **Restart ComfyUI**:
+it asks first, refuses while anything is running or queued, and says when
+ComfyUI is back, usually within half a minute. It goes through ComfyUI-Manager's
+reboot route, so it needs ComfyUI-Manager installed (the portable build ships
+it); without it the button says so.
+
+To do it every night instead, set `NIGHTLY_RESTART_HOUR`,
+`NIGHTLY_RESTART_TIMEZONE` and `CRON_SECRET` in Vercel's environment
+variables and redeploy. `vercel.json` runs `/api/nightly-restart` every hour,
+and it restarts ComfyUI only in that hour and only when ComfyUI is idle; any
+other hour, or without the variables, it does nothing. Vercel's free plan
+fires it up to 15 minutes late, which doesn't matter here.
 
 ### Lock ComfyUI with ComfyUI-Login
 

@@ -45,10 +45,12 @@ soundtrack:
   across a cut. Any segment of a long swap can be redone, and the whole swap
   upscaled to 1080 px or 4K once it is joined. It can change the voice too:
   the speech gets the character's voice, as in Voice swap below.
-- **Extend** — carries a clip on from where it stopped.
+- **Extend** — carries a clip on from where it stopped, for clips up to ten
+  minutes.
 - **Music video** — a whole song and one idea: the song is cut into scenes on
   its beats, each scene is planned and rendered with the song under it, and
-  the scenes are joined. Any scene can be given pictures of its own after
+  the scenes are joined. The vocal is found first, so no one mouths words over
+  the instrumental parts. Any scene can be given pictures of its own after
   the plan, for someone or something that appears only there.
 - **Multi-scene video** — one idea told in several scenes with no song: a
   short film, a sketch, a story. Each scene keeps its own sound, lines of
@@ -250,6 +252,7 @@ The usual suspects:
 | Works locally, fails deployed | `COMFY_URL` still points at `localhost` |
 | Fails at the rewrite step | No key on the ComfyUI machine, or the model refused — pick another |
 | The Windows machine restarts mid-run | The [GPU timeout](docs/setup.md#on-windows-raise-the-gpu-timeout-first) |
+| Runs get slower over a day | ComfyUI's memory grows; **Restart ComfyUI** in the status panel, or [restart it nightly](docs/setup.md#restarting-comfyui) |
 
 The [full troubleshooting table](docs/setup.md#troubleshooting) has the rest.
 

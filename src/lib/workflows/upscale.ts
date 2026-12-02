@@ -253,7 +253,7 @@ const params: ParamDef[] = [
     // VSR: about two seconds of work per second of clip at 1080 px, and ten at
     // 4K, on the 3090. SeedVR2: about 180 at 1080 px, so a minute is three
     // hours.
-    "Its frame rate and soundtrack carry straight through. Up to 1080×1920 and a minute.",
+    "Its frame rate and soundtrack carry straight through. Up to 1080×1920 and ten minutes.",
   ),
   {
     id: UPSCALER_PARAM,

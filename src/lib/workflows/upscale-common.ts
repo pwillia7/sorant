@@ -148,8 +148,12 @@ export function sourceVideoParam(help: string): ParamDef {
     // a phone's 1080p clip is fine.
     maxShortEdge: 1080,
     maxLongEdge: 1920,
-    // Batched, so length costs time, not memory.
-    maxSeconds: 60,
+    // Batched, so length costs time, not memory. Ten minutes, like Voice swap:
+    // a long Remix join or music video can come straight here.
+    maxSeconds: 600,
+    warnOverSeconds: 60,
+    longClipWarning:
+      "That works, but it takes a while: RTX Video does about 2 s of work per second of clip at 1080 px and 10 at 4K, so ten minutes at 4K is close to two hours. SeedVR2 is about 180 s per second at 1080 px, so it is only for short clips. Queued runs wait behind it.",
     targets: [{ node: VIDEO_NODE, input: "video" }],
   };
 }

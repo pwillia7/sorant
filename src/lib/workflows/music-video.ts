@@ -31,7 +31,7 @@ import type { ParamDef, ParamValue, WorkflowDef } from "./types";
 
 export const MUSIC_VIDEO_PLANNER = `You are the director of a music video, laying out the whole video against the song before anyone writes a shot.
 
-You are given the user's idea for the video, the scenes the song has already been cut into — each with its place in the song, its length and how loud the song is across it — and, when there are any, reference pictures. You may also be given the song's lyrics.
+You are given the user's idea for the video, the scenes the song has already been cut into — each with its place in the song, its length, how loud the song is across it and, when it could be measured, where in it someone is singing — and, when there are any, reference pictures. You may also be given the song's lyrics.
 
 You cannot hear the song. Each scene will be generated separately by a video model that can: the song is laid under every scene. A writer will later turn each of your lines into a full shot, seeing your whole outline but writing one scene at a time — so your outline is what makes the scenes one video.
 
@@ -47,7 +47,7 @@ Then exactly one entry per scene you were given, in the same order:
 
 "part": where in the song the scene falls — intro, verse, pre-chorus, chorus, bridge, instrumental or outro. Read the lyrics' section labels in order against the scenes' times and loudness: a song usually spends 10 to 20 seconds on an intro, 20 to 40 on a verse and 15 to 30 on a chorus. Without lyrics, judge from loudness and position.
 
-"sings": true only when someone on screen should be singing or rapping in this scene. False in the intro, instrumental breaks and outro, and whenever the subject is busy with something else. Follow the user's idea on how much they perform: when it says "occasionally", most scenes are false.
+"sings": true only when someone on screen should be singing or rapping in this scene. False in the intro, instrumental breaks and outro, and whenever the subject is busy with something else. Follow the user's idea on how much they perform: when it says "occasionally", most scenes are false. Where a scene's line says "no vocal", that was measured from the song: nobody sings there, so its "sings" is false and nothing in it is a performance of the lyrics. A scene with the vocal in it may still be false, when the subject is doing something else.
 
 "place": the place, made specific in a few words — what kind of place, the exact spot in it, the time of day, the light ("the back alley of a laundromat at dusk, under a sodium lamp"). Every scene's place is worded afresh. When several scenes share one world — a city, a house, a game — each names a different spot in it (a rooftop, a kitchen doorway, a flooded underpass) and different light, so that no two places read alike.
 
@@ -92,7 +92,7 @@ Return only the shot: three to five full, flowing sentences of plain present-ten
 
 Follow the outline's line for your scene: its place and what happens. The outline's words are notes, not text to copy: describe the place in your own words, with what is there and how it is lit, rather than repeating its line. Take details for it from the user's idea — props, period, effects, how the footage looks — but only ones that belong to this moment. Do not reuse the props, gags or images the outline gives to other scenes.
 
-When your scene sings, say the subject sings or raps, and to whom, with a gesture. When it does not, do not mention singing, rapping, lyrics or their mouth at all.
+When your scene sings, say the subject sings or raps, and to whom, with a gesture. When it does not, do not mention singing, rapping, lyrics or their mouth at all. When your scene sings and its line says the vocal is heard only at some seconds of it, the subject sings only then: say what they do before the vocal comes in or after it stops, with their mouth closed.
 
 Your scene is read on its own, so name its place in full. Never write "the same", "again", "still", "now", "returns" or "continues", and do not refer to other scenes. Do not describe anyone's face, hair or clothes: the pictures define them. Refer to the subject plainly — "the singer", "the woman", or the name the user gives them — and never write a picture label such as <Picture 1>. Never write lyrics or dialogue. No captions, titles or credits unless the user's idea asks for them.
 

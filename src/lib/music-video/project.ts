@@ -7,6 +7,7 @@ import {
 import type { ParamValue } from "@/lib/workflows/types";
 import {
   clock,
+  vocalNote,
   MAX_SHOTS_PER_SCENE,
   MAX_STORY_SCENES,
   MUSIC_VIDEO_PICTURES,
@@ -480,7 +481,8 @@ function describeEnergy(energy: number): string {
 /** One scene's line of the scene list. */
 export function sceneLine(scene: SceneWindow): string {
   const seconds = (scene.end - scene.start).toFixed(1);
-  return `${clock(scene.start)}–${clock(scene.end)} (${seconds} s), loudness ${describeEnergy(scene.energy)}`;
+  const vocal = vocalNote(scene);
+  return `${clock(scene.start)}–${clock(scene.end)} (${seconds} s), loudness ${describeEnergy(scene.energy)}${vocal ? `, ${vocal}` : ""}`;
 }
 
 export interface Plan {

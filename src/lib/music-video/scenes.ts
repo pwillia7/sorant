@@ -453,6 +453,45 @@ export interface SceneWindow {
    * them the app can measure.
    */
   energy: number;
+  /**
+   * Where someone sings in this window, in seconds from its start, measured
+   * from the song's separated vocal (vocals.ts). An empty list is a scene with
+   * no vocal; absent is one nobody measured, which the planner guesses at.
+   */
+  vocals?: Array<[number, number]>;
+}
+
+/** The share of a scene below which it counts as having no vocal. */
+const NO_VOCAL_SHARE = 0.15;
+
+/** The sung stretches of a song that fall in one window, from the window's start. */
+export function vocalsIn(window: Pick<SceneWindow, "start" | "end">, sung: Array<[number, number]>): Array<[number, number]> {
+  const round = (n: number) => Math.round(n * 10) / 10;
+  return sung
+    .map(([a, b]) => [Math.max(a, window.start), Math.min(b, window.end)] as [number, number])
+    .filter(([a, b]) => b - a > 0.2)
+    .map(([a, b]) => [round(a - window.start), round(b - window.start)] as [number, number]);
+}
+
+/** Whether a measured scene has no vocal to speak of. False for one never measured. */
+export function noVocal(scene: Pick<SceneWindow, "start" | "end" | "vocals">): boolean {
+  if (!scene.vocals) return false;
+  const sung = scene.vocals.reduce((sum, [a, b]) => sum + (b - a), 0);
+  return sung < NO_VOCAL_SHARE * (scene.end - scene.start);
+}
+
+/**
+ * What the scene list and the shot writer are told about a measured scene's
+ * vocal: none, throughout, or when within the scene it is heard.
+ */
+export function vocalNote(scene: Pick<SceneWindow, "start" | "end" | "vocals">): string | null {
+  if (!scene.vocals) return null;
+  if (noVocal(scene)) return "no vocal";
+  const length = scene.end - scene.start;
+  const sung = scene.vocals.reduce((sum, [a, b]) => sum + (b - a), 0);
+  if (sung > 0.85 * length) return "vocal throughout";
+  const parts = scene.vocals.map(([a, b]) => `${a.toFixed(1)}–${b.toFixed(1)} s`).join(", ");
+  return `vocal only at ${parts} of the scene`;
 }
 
 export interface SceneLengths {
