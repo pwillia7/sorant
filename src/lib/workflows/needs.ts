@@ -144,15 +144,24 @@ export function collect(ids?: readonly string[]) {
         // check:workflows reports it; nothing here to ask a machine about.
       }
     }
+    // The classes only the off-by-default choice's nodes use. A node `finalize`
+    // adds of one of these — Voice swap's H3 windows past the first, copies of
+    // the stored template under new ids — belongs to that choice as well.
+    const optionalIds = new Set(workflow.optionalNodes ?? []);
+    const storedClasses = (keep: (id: string) => boolean) =>
+      new Set(Object.entries(workflow.graph).filter(([id]) => keep(id)).map(([, node]) => node.class_type));
+    const requiredClasses = storedClasses((id) => !optionalIds.has(id));
+    const choiceClasses = [...storedClasses((id) => optionalIds.has(id))].filter((c) => !requiredClasses.has(c));
+    const ofChoice = (id: string, classType: string) =>
+      optionalIds.has(id) || (!(id in workflow.graph) && choiceClasses.includes(classType));
     for (const { label: used, graph, optional: optionalGraph = false } of graphs) {
       for (const [id, node] of Object.entries(graph)) {
-        const optional =
-          optionalGraph || (workflow.optionalNodes?.includes(id) ?? false);
+        const optional = optionalGraph || optionalIds.has(id);
         // A class only an off-by-default choice needs is filed under that
         // choice, the way a mode's is, so a machine without it is told the
         // choice is unavailable rather than that the workflow is.
         const classLabel =
-          used === workflow.id && (workflow.optionalNodes?.includes(id) ?? false)
+          used === workflow.id && ofChoice(id, node.class_type)
             ? `${used} (${workflow.optionalNodesFor ?? "optional"})`
             : used;
         const existing = classes.get(node.class_type);
@@ -174,13 +183,13 @@ export function collect(ids?: readonly string[]) {
 
           const model = models.get(filename);
           if (model) {
-            model.workflows.add(used);
+            model.workflows.add(classLabel);
             if (!optional) model.optional = false;
           } else {
             models.set(filename, {
               loader: node.class_type,
               input,
-              workflows: new Set([used]),
+              workflows: new Set([classLabel]),
               optional,
             });
           }

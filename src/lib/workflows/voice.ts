@@ -1,6 +1,6 @@
 import type { ComfyGraph } from "@/lib/comfy";
 import { ParamError } from "@/lib/params";
-import type { ParamDef, ParamValue } from "./types";
+import type { ParamCondition, ParamDef, ParamValue } from "./types";
 
 /**
  * Voice swap: the speech in a clip given another voice, copied from a short
@@ -52,6 +52,18 @@ export const VOICE_ENGINES = [
     hint: "The closest likeness by the scores, slower. Non-commercial licence",
   },
 ] as const;
+
+/**
+ * Voice swap's extra choice, which regenerates the sound rather than
+ * converting it. See voice-h3.ts. Not offered on the Character swap, whose
+ * voice runs on the clip's sound alone.
+ */
+export const H3_ENGINE = "h3";
+export const H3_ENGINE_OPTION = {
+  value: H3_ENGINE,
+  label: "MiniMax H3 (regenerate with the picture)",
+  hint: "Redraws the sound with the video in view, so delivery follows the faces. Best on shouting and crosstalk; slower, about 75 s per 13 s",
+} as const;
 
 /**
  * What is done to the new voice's clip before it is copied, chosen in a test
@@ -196,13 +208,18 @@ export function voiceParams({
   group,
   on,
   revealedBy,
+  h3 = false,
 }: {
   group: string;
   /** The source params the planner can find voices in, video first. */
   on: string[];
   revealedBy?: string;
+  /** Offer H3 as a voice model; the controls only the voice models read stand down while it is chosen. */
+  h3?: boolean;
 }): ParamDef[] {
   const shown = revealedBy ? { revealedBy } : {};
+  const notH3: { hiddenBy?: ParamCondition } = h3 ? { hiddenBy: { param: VOICE_ENGINE_PARAM, is: H3_ENGINE } } : {};
+  const engines = h3 ? [...VOICE_ENGINES, H3_ENGINE_OPTION] : VOICE_ENGINES;
   return [
     {
       id: VOICE_REFERENCE_PARAM,
@@ -221,8 +238,10 @@ export function voiceParams({
       label: "Voice model",
       type: "select",
       default: "seedvc1",
-      options: VOICE_ENGINES.map(({ value, label, hint }) => ({ value, label, help: hint })),
-      help: "Seed-VC v1 sounded best in use; Seed-VC v2 and Vevo2 scored best in testing. Vevo2's weights are for non-commercial use only.",
+      options: engines.map(({ value, label, hint }) => ({ value, label, help: hint })),
+      help: h3
+        ? "Seed-VC v1 sounded best in use; Seed-VC v2 and Vevo2 scored best in testing. H3 regenerates the sound with the picture in view rather than converting it, and needs a clip. Vevo2's weights are for non-commercial use only; H3 is under MiniMax's community licence (see the README)."
+        : "Seed-VC v1 sounded best in use; Seed-VC v2 and Vevo2 scored best in testing. Vevo2's weights are for non-commercial use only.",
       group,
       ...shown,
       targets: [{ node: "voice_convert", input: "engine" }],
@@ -266,6 +285,7 @@ export function voiceParams({
       group,
       advanced: true,
       ...shown,
+      ...notH3,
       targets: [{ node: "voice_convert", input: "polish" }],
     },
     {
@@ -291,6 +311,7 @@ export function voiceParams({
       group,
       advanced: true,
       ...shown,
+      ...notH3,
       targets: [{ node: "voice_convert", input: "steps" }],
     },
     {
@@ -305,6 +326,7 @@ export function voiceParams({
       group,
       advanced: true,
       ...shown,
+      ...notH3,
       targets: [{ node: "voice_convert", input: "likeness" }],
     },
     {

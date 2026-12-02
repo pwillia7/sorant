@@ -70,7 +70,8 @@ them, with the words and their timing kept so the lips still match. It finds who
 talks when, so you choose whose voice changes, and it can repair a phone
 recording or voice message of the new voice before copying it; the new lines
 are polished, and the voice clip's pauses are cut, by default. It runs on Seed-VC
-or Vevo2 through this project's own
+or Vevo2, or regenerates the sound with MiniMax H3 with the picture in view (at a
+strength you set), through this project's own
 [Sorant voice](https://github.com/pwillia7/comfyui-sorant-voice) node pack.
 
 ![Music video, finished: the joined video in the player, the idea it was planned
@@ -300,7 +301,9 @@ Short walkthroughs, one per workflow.
   people talking at once get one label, and shouting can split one voice in
   two. How well a line comes out depends mostly on the line: short, shouted
   or overlapping ones are the roughest, and running it again changes little.
-  See [Voice swap](docs/workflows.md#voice-swap).
+  MiniMax H3 as the voice model is the exception for shouting and crosstalk,
+  but it is slower (about 75 s per 13 s of clip) and can still get the words of
+  a very short line wrong. See [Voice swap](docs/workflows.md#voice-swap).
 
 More detail in [Working on Soran’t](docs/development.md#known-limits).
 
@@ -338,7 +341,8 @@ MiniMax Music 3 has its own, more permissive community licence
 **Voice swap.** The [Sorant voice](https://github.com/pwillia7/comfyui-sorant-voice)
 node pack is GPL-3.0, because it includes Seed-VC's code. **Vevo2's weights are
 [CC BY-NC-ND 4.0](https://huggingface.co/RMSnow/Vevo2): non-commercial use
-only** — choose Seed-VC (the default) for anything commercial. The separator,
+only** — choose Seed-VC (the default) for anything commercial. Choosing MiniMax
+H3 as the voice model puts the result under the MiniMax H3 licence above. The separator,
 the speaker finder and the clean-up models are MIT or Apache-2.0. Copying a real
 person's voice can break laws on impersonation, fraud and likeness wherever
 you or the person are: get their consent, and label what you make.

@@ -500,6 +500,45 @@ sounded best, so it is the default:
 Seed-VC v2's style conversion and Vevo2's AR stage are not used: both
 regenerate the timing, which would break lip sync.
 
+**MiniMax H3 as the voice model** (`voice-h3.ts`) regenerates the sound
+instead of converting it, the way img2img redraws a picture: each window of the
+clip goes through H3 with the picture VAE-encoded and frozen
+(`LTXVFreezeLatent`), the clip's own sound encoded as the audio half and left
+free, the new voice as `ref_audio_0`, and the sampler started part-way down
+the schedule. How far is the *Strength* control (`BasicScheduler`'s denoise),
+0.5 by default. ref2va int8, the turbo LoRA at 8 steps, er_sde, at about
+0.25 MP: the picture is only there to be looked at.
+
+- Tested on 2026-12-01 against Seed-VC v1 on three 13 s clips
+  ([report](https://claude.ai/artifact/6FVWMPqV5G7atiziZ1uqZE)). On a shouted
+  two-person argument it beat conversion outright: likeness to the new voice
+  0.39 → 0.69 and 26% of the words wrong → none. On clean speech it matched
+  Seed-VC's likeness or bettered it. It follows the original's timing less
+  closely (loudness-envelope correlation 0.44–0.81 against Seed-VC's
+  0.92–0.94): it lines the words up with the faces rather than with the old
+  sound. Low strength keeps the voice that fits the face. A woman given a man's
+  voice kept her own at 0.35 and 0.5, so raise it for that. At 1.0 it's a dub
+  that may write its own lines.
+- **It has to be told the words.** With a prompt that had none it came back
+  93–100% wrong. So the clip's voice is transcribed once (Transcribe Voice,
+  Whisper medium), and Window Words gives each window the words said in it.
+  With chosen lines, the chosen words are S1's, in the new voice, and everyone
+  else's are S2's in their own, in the order they were said. Giving a window's
+  words as one line for everybody put someone else's words into short chosen
+  lines. A prompt of the words alone, with no description of the scene, did as
+  well as one with it.
+- **Windows.** H3 makes about 15 s at most, so `finalize` cuts the clip into
+  311-frame windows (12.96 s) from the length the browser measured. Any tail
+  gets one more window laid against the clip's end, at least 124 frames where
+  the clip allows. A window with none of the chosen lines in it isn't run.
+  Splice Sound lays each window's result over the clip's sound inside the
+  chosen lines, with 40 ms fades. Seams between windows are crossfades, and
+  outside the lines the sound is the clip's own. The last 4 frames are left
+  as they are, because the browser's measurement can run past the picture.
+- About 75 s a window on a 3090, plus the transcription and the model loads:
+  a 70 s clip with lines in all six windows took 13.5 min.
+- Clips only: there is no picture in a sound file.
+
 **Who changes.** *Find the voices* runs `voice-speakers` (a tool, not in the
 picker): the clip's voice separated, then Find Speakers, whose JSON comes back
 as the run's brief. The planner shows each speaker's stretches on a timeline;

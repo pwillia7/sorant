@@ -280,9 +280,13 @@ public with no Hugging Face account needed:
 | Seed-VC v2 | `Plachta/Seed-VC` v2, `Plachta/ASTRAL-quantization`, `facebook/hubert-large-ll60k` | +2.1 GB |
 | Vevo2 (non-commercial) | `RMSnow/Vevo2` (tokenizer, flow matching, vocoder), OpenAI's whisper medium | 4.3 GB |
 | Voice clip clean-up | `alibabasglab/MossFormer2_SE_48K`, and for the repair `sarulab-speech/sidon-v0.1` (CUDA only) | 1.2 GB |
+| MiniMax H3 as the voice model: the transcription | OpenAI's whisper medium (the same file Vevo2 uses) | 1.4 GB |
 
 Peak GPU memory is 1.7 GB for Seed-VC v1, 3 GB for v2 and 6.6 GB for Vevo2;
 each runs in a process of its own and hands the card back when it ends.
+Choosing MiniMax H3 as the voice model also needs the H3 files Reference to
+Video uses (the int8 `ref2va` model, its text encoder, both VAEs and the turbo
+LoRA), which `pnpm models:download` fetches with that workflow.
 
 ### On Windows, raise the GPU timeout first
 

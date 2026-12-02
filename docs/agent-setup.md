@@ -195,7 +195,7 @@ present; `git pull` updates one. Some packs have no `requirements.txt`.
 | MiniMax-H3 Turbo | `https://github.com/Larryvrh/ComfyUI-MiniMax-H3-Turbo` | the Turbo switch, and any run at 4 steps |
 | Spectrum | `https://github.com/xmarre/ComfyUI-Spectrum-MiniMax-H3` | the Spectrum switch |
 | H3 Relay | `https://github.com/akatz-ai/h3-relay` — check out the tested commit: `git -C custom_nodes/h3-relay checkout e2a7665b6eb8ea37a88c0de2c9c6b69a8f7c9220` (v2.0.1). No `requirements.txt` | Character swap (its SAM mask and continuing windows) |
-| Sorant voice | `https://github.com/pwillia7/comfyui-sorant-voice` — install its `requirements.txt` **with `-c` a constraints file of the current `pip freeze`**, so nothing ComfyUI already has is moved. Pins `rotary-embedding-torch<0.7`: 0.9 makes the separator output silence | Voice swap, and Character swap's new voice. Weights download on first use into `models/sorant_voice` |
+| Sorant voice | `https://github.com/pwillia7/comfyui-sorant-voice` — install its `requirements.txt` **with `-c` a constraints file of the current `pip freeze`**, so nothing ComfyUI already has is moved. Pins `rotary-embedding-torch<0.7`: 0.9 makes the separator output silence | Voice swap (MiniMax H3 as its voice model needs v0.37.0's Transcribe Voice, Window Words and Splice Sound nodes), and Character swap's new voice. Weights download on first use into `models/sorant_voice` |
 | ComfyUI-Login | `https://github.com/liusida/ComfyUI-Login` | locking ComfyUI — **clone it, but read Phase 5 before restarting** |
 
 All but Nvidia VFX and Sorant voice are required. Sorant voice is needed only

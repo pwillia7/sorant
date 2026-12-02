@@ -1,7 +1,15 @@
 import type { ComfyGraph } from "@/lib/comfy";
 import { ParamError } from "@/lib/params";
 import type { ParamDef, ParamValue, WorkflowDef } from "./types";
-import { finalizeVoice, VOICE_PLAN_PARAM, VOICE_REFERENCE_PARAM, voiceNodes, voiceParams } from "./voice";
+import { finalizeVoice, H3_ENGINE, parseVoicePlan, VOICE_ENGINE_PARAM, VOICE_PLAN_PARAM, VOICE_REFERENCE_PARAM, voiceNodes, voiceParams } from "./voice";
+import {
+  finalizeRevoice,
+  H3_STRENGTH_DEFAULT,
+  H3_STRENGTH_PARAM,
+  removeRevoice,
+  REVOICE_NODE_IDS,
+  revoiceNodes,
+} from "./voice-h3";
 
 /**
  * Voice swap: a clip or a sound file with the speech given another voice.
@@ -22,6 +30,8 @@ export const VOICE_SPEAKERS_ID = "voice-speakers";
 const VIDEO_PARAM = "source_video";
 const AUDIO_PARAM = "source_audio";
 export const AUDIO_ONLY_PARAM = "audio_only";
+/** The clip's running time, measured by the browser: how many windows H3 cuts it into. */
+const CLIP_SECONDS_PARAM = "clip_seconds";
 
 /**
  * The source half of the graph, both ways in; finalize keeps one. A clip's
@@ -50,6 +60,8 @@ const graph: ComfyGraph = {
   },
   ...sourceNodes,
   ...voiceNodes(["video_sound", 0]),
+  // The H3 choice: the sound regenerated with the picture frozen. See voice-h3.ts.
+  ...revoiceNodes(["video_sound", 0], ["voice_sep", 0], ["voice_ref_clean", 0]),
   // The picture's packets copied as they are, with the new sound: no frame is
   // decoded, so a clip of any length fits.
   soundtrack: {
@@ -82,6 +94,7 @@ const sourceParams = (withPicture: boolean): ParamDef[] => [
     // Only the sound is worked on; the picture is copied as it is.
     maxShortEdge: 2160,
     maxLongEdge: 3840,
+    measures: CLIP_SECONDS_PARAM,
     targets: [
       ...(withPicture ? [{ node: "video", input: "file" }] : []),
       { node: "video_sound", input: "audio" },
@@ -98,6 +111,15 @@ const sourceParams = (withPicture: boolean): ParamDef[] => [
     group: "Source",
     hiddenBy: VIDEO_PARAM,
     targets: [{ node: "audio", input: "audio" }],
+  },
+  {
+    id: CLIP_SECONDS_PARAM,
+    label: "Clip length",
+    type: "measured",
+    default: 0,
+    group: "Source",
+    readBy: "finalize",
+    targets: [],
   },
 ];
 
@@ -127,11 +149,26 @@ export const voiceSwap: WorkflowDef = {
   description: "Gives the speech in a clip or sound file someone else's voice, keeping the words and their timing.",
   /** Separation, the model load and conversion of about 15 s on a 3090. */
   estimatedSeconds: 90,
+  /** H3: transcription, the model loads and about 75 s a 13 s window. */
+  estimateBy: { param: VOICE_ENGINE_PARAM, seconds: { [H3_ENGINE]: 200 } },
   hasAudio: true,
   graph,
   params: [
     ...sourceParams(true),
-    ...voiceParams({ group: "New voice", on: [VIDEO_PARAM, AUDIO_PARAM] }),
+    ...voiceParams({ group: "New voice", on: [VIDEO_PARAM, AUDIO_PARAM], h3: true }),
+    {
+      id: H3_STRENGTH_PARAM,
+      label: "Strength",
+      type: "slider",
+      default: H3_STRENGTH_DEFAULT,
+      min: 0.2,
+      max: 1,
+      step: 0.05,
+      help: "How much of the sound H3 redraws. 0.5 kept the original's words and timing and gave the new voice; lower keeps more of the old voice (a face of the other sex can hold its own voice up to about 0.5), higher follows the timing less, and 1.0 is a dub that may change the words.",
+      group: "New voice",
+      revealedBy: { param: VOICE_ENGINE_PARAM, is: H3_ENGINE },
+      targets: [{ node: "h3_schedule", input: "denoise" }],
+    },
     {
       id: AUDIO_ONLY_PARAM,
       label: "Sound only",
@@ -142,6 +179,8 @@ export const voiceSwap: WorkflowDef = {
       readBy: "finalize",
     },
   ],
+  optionalNodes: REVOICE_NODE_IDS,
+  optionalNodesFor: "MiniMax H3 as the voice model",
   clipTarget: {
     action: "voice",
     accepts: "video",
@@ -151,6 +190,30 @@ export const voiceSwap: WorkflowDef = {
     const source = sourceOf(values);
     const audio = keepSource(graph, source.kind);
     finalizeVoice(graph, values, { enabled: true, audio, source: source.file });
+    if (values[VOICE_ENGINE_PARAM] === H3_ENGINE) {
+      if (source.kind !== "video") {
+        throw new ParamError("H3 regenerates the sound with the picture in view, so it needs a clip. Choose another voice model for a sound file.", VOICE_ENGINE_PARAM);
+      }
+      const seconds = Number(values[CLIP_SECONDS_PARAM]) || parseVoicePlan(values[VOICE_PLAN_PARAM])?.duration || 0;
+      if (!(seconds > 0)) {
+        throw new ParamError("The clip's length isn't known yet. Wait for its preview to load, then try again.", VIDEO_PARAM);
+      }
+      // H3 reads the reference as the clean-up left it, and starts from the clip's own sound.
+      graph.h3_reference.inputs.audio = graph.voice_convert.inputs.reference;
+      const sound = finalizeRevoice(graph, {
+        clip: source.file,
+        seconds,
+        spans: String(graph.voice_convert.inputs.spans ?? ""),
+        seed: graph.voice_convert.inputs.seed,
+        strength: Number(graph.h3_schedule.inputs.denoise),
+      });
+      delete graph.voice_convert;
+      delete graph.voice_remix;
+      graph.soundtrack.inputs.audio = sound;
+      graph.save_audio.inputs.audio = sound;
+    } else {
+      removeRevoice(graph);
+    }
     if (source.kind === "audio" || values[AUDIO_ONLY_PARAM] === "1") {
       delete graph.video;
       delete graph.soundtrack;
@@ -193,6 +256,43 @@ export const voiceSwap: WorkflowDef = {
     },
     { name: "a phone clip of the new voice, repaired", values: { [VIDEO_PARAM]: "clip.mp4", [VOICE_REFERENCE_PARAM]: "message.m4a", voice_clean_up: "repair" } },
     { name: "the voice clip's music taken out, nothing more", values: { [AUDIO_PARAM]: "talk.mp3", [VOICE_REFERENCE_PARAM]: "freeman.wav", voice_clean_up: "separate" } },
+    {
+      name: "H3, a 13 s clip, every voice",
+      values: { [VIDEO_PARAM]: "clip.mp4", [VOICE_REFERENCE_PARAM]: "freeman.wav", [VOICE_ENGINE_PARAM]: H3_ENGINE, [CLIP_SECONDS_PARAM]: 13 },
+    },
+    {
+      name: "H3, a 70 s clip, one speaker chosen in two windows, at strength 0.65",
+      values: {
+        [VIDEO_PARAM]: "clip.mp4",
+        [VOICE_REFERENCE_PARAM]: "freeman.wav",
+        [VOICE_ENGINE_PARAM]: H3_ENGINE,
+        [H3_STRENGTH_PARAM]: 0.65,
+        [CLIP_SECONDS_PARAM]: 70,
+        [VOICE_PLAN_PARAM]: JSON.stringify({
+          source: "clip.mp4",
+          duration: 70,
+          segments: [
+            { start: 2.8, end: 3.66, speaker: "A", on: true },
+            { start: 43.75, end: 51.84, speaker: "A", on: true },
+            { start: 52, end: 53, speaker: "B", on: false },
+          ],
+        }),
+      },
+    },
+    {
+      name: "H3, the sound only, for a long swap's join",
+      values: { [VIDEO_PARAM]: "clip.mp4", [VOICE_REFERENCE_PARAM]: "freeman.wav", [VOICE_ENGINE_PARAM]: H3_ENGINE, [CLIP_SECONDS_PARAM]: 31, [AUDIO_ONLY_PARAM]: "1" },
+    },
+    {
+      name: "H3 on a sound file",
+      values: { [AUDIO_PARAM]: "talk.mp3", [VOICE_REFERENCE_PARAM]: "freeman.wav", [VOICE_ENGINE_PARAM]: H3_ENGINE },
+      rejects: "needs a clip",
+    },
+    {
+      name: "H3 before the clip's length is known",
+      values: { [VIDEO_PARAM]: "clip.mp4", [VOICE_REFERENCE_PARAM]: "freeman.wav", [VOICE_ENGINE_PARAM]: H3_ENGINE },
+      rejects: "length isn't known",
+    },
     { name: "nothing to change", values: { [VOICE_REFERENCE_PARAM]: "freeman.wav" }, rejects: "Add a clip or a sound file" },
     { name: "no new voice", values: { [VIDEO_PARAM]: "clip.mp4" }, rejects: "clip of the new voice" },
   ],

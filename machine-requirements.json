@@ -1,5 +1,5 @@
 {
-  "fingerprint": "a9460e1e41b96d84",
+  "fingerprint": "de3cb55aaa4f7790",
   "comfyui": {
     "min": "0.45.0"
   },
@@ -120,7 +120,8 @@
         "minimax-h3-ref2v (spectrum)",
         "minimax-h3-ref2v (style, vhs tape)",
         "minimax-h3-ref2v (turbo)",
-        "minimax-h3-swap"
+        "minimax-h3-swap",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "BatchImagesNode": {
@@ -159,7 +160,8 @@
       ],
       "optional": false,
       "workflows": [
-        "minimax-h3-swap"
+        "minimax-h3-swap",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "CLIPLoader": {
@@ -207,7 +209,8 @@
         "minimax-h3-ref2v (style, vhs tape)",
         "minimax-h3-ref2v (turbo)",
         "minimax-h3-swap",
-        "minimax-music3"
+        "minimax-music3",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "CLIPTextEncode": {
@@ -570,7 +573,8 @@
         "minimax-h3-i2v (turbo)",
         "minimax-h3-image-swap",
         "minimax-h3-swap",
-        "swap-mask-check"
+        "swap-mask-check",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "GetImageSizeAndCount": {
@@ -864,7 +868,8 @@
         "minimax-h3-ref (spectrum)",
         "minimax-h3-ref (style, vhs tape)",
         "minimax-h3-ref (turbo)",
-        "minimax-h3-swap"
+        "minimax-h3-swap",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "ImageToMask": {
@@ -933,7 +938,8 @@
         "minimax-h3-ref2v (spectrum)",
         "minimax-h3-ref2v (style, vhs tape)",
         "minimax-h3-ref2v (turbo)",
-        "minimax-h3-swap"
+        "minimax-h3-swap",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "LTXVAudioVideoMask": {
@@ -989,7 +995,8 @@
         "minimax-h3-ref2v (sage)",
         "minimax-h3-ref2v (spectrum)",
         "minimax-h3-ref2v (style, vhs tape)",
-        "minimax-h3-ref2v (turbo)"
+        "minimax-h3-ref2v (turbo)",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "LTXVFreezeLatent": {
@@ -1016,7 +1023,8 @@
         "minimax-h3-ref2v (sage)",
         "minimax-h3-ref2v (spectrum)",
         "minimax-h3-ref2v (style, vhs tape)",
-        "minimax-h3-ref2v (turbo)"
+        "minimax-h3-ref2v (turbo)",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "LTXVSeparateAVLatent": {
@@ -1058,7 +1066,8 @@
         "minimax-h3-ref2v (spectrum)",
         "minimax-h3-ref2v (style, vhs tape)",
         "minimax-h3-ref2v (turbo)",
-        "minimax-h3-swap"
+        "minimax-h3-swap",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "LatentCut": {
@@ -1201,7 +1210,8 @@
         "minimax-h3-image-swap",
         "minimax-h3-ref (style, vhs tape)",
         "minimax-h3-ref2v (style, vhs tape)",
-        "minimax-h3-swap"
+        "minimax-h3-swap",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "MaskComposite": {
@@ -1325,7 +1335,8 @@
         "minimax-h3-ref2v (spectrum)",
         "minimax-h3-ref2v (style, vhs tape)",
         "minimax-h3-ref2v (turbo)",
-        "minimax-h3-swap"
+        "minimax-h3-swap",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "MiniMaxH3SigmaShift": {
@@ -1336,7 +1347,8 @@
       ],
       "optional": false,
       "workflows": [
-        "minimax-h3-swap"
+        "minimax-h3-swap",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "MiniMaxH3TurboLoRA": {
@@ -1393,7 +1405,8 @@
       ],
       "optional": false,
       "workflows": [
-        "minimax-h3-swap"
+        "minimax-h3-swap",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "PathchSageAttentionKJ": {
@@ -1584,7 +1597,8 @@
         "minimax-h3-ref2v (spectrum)",
         "minimax-h3-ref2v (style, vhs tape)",
         "minimax-h3-ref2v (turbo)",
-        "minimax-h3-swap"
+        "minimax-h3-swap",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "RegexReplace": {
@@ -1743,7 +1757,8 @@
         "minimax-h3-ref2v (spectrum)",
         "minimax-h3-ref2v (style, vhs tape)",
         "minimax-h3-ref2v (turbo)",
-        "minimax-h3-swap"
+        "minimax-h3-swap",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "SaveAudio": {
@@ -2033,6 +2048,45 @@
         "voice-swap"
       ]
     },
+    "SorantVoiceSplice": {
+      "inputs": [
+        "fade",
+        "new",
+        "offset",
+        "original",
+        "spans"
+      ],
+      "optional": true,
+      "workflows": [
+        "voice-swap (MiniMax H3 as the voice model)"
+      ]
+    },
+    "SorantVoiceTranscribe": {
+      "inputs": [
+        "language",
+        "voice"
+      ],
+      "optional": true,
+      "workflows": [
+        "voice-swap (MiniMax H3 as the voice model)"
+      ]
+    },
+    "SorantVoiceWindowWords": {
+      "inputs": [
+        "chosen_line",
+        "end",
+        "other_line",
+        "silent_template",
+        "spans",
+        "start",
+        "template",
+        "transcript"
+      ],
+      "optional": true,
+      "workflows": [
+        "voice-swap (MiniMax H3 as the voice model)"
+      ]
+    },
     "SpectrumApplyMiniMaxH3": {
       "inputs": [
         "anchor_residual_feedback",
@@ -2124,7 +2178,8 @@
         "minimax-h3-ref2v (style, vhs tape)",
         "minimax-h3-ref2v (turbo)",
         "multi-scene-stitch",
-        "music-video-stitch"
+        "music-video-stitch",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "UNETLoader": {
@@ -2172,7 +2227,8 @@
         "minimax-h3-ref2v (turbo)",
         "minimax-h3-swap",
         "minimax-music3",
-        "upscale (SeedVR2)"
+        "upscale (SeedVR2)",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "VAEDecode": {
@@ -2262,7 +2318,8 @@
         "minimax-h3-ref2v (style, vhs tape)",
         "minimax-h3-ref2v (turbo)",
         "minimax-h3-swap",
-        "minimax-music3"
+        "minimax-music3",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "VAEDecodeAudioTiled": {
@@ -2298,7 +2355,8 @@
       ],
       "optional": false,
       "workflows": [
-        "minimax-h3-swap"
+        "minimax-h3-swap",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "VAEEncodeAudio": {
@@ -2313,7 +2371,8 @@
         "minimax-h3-ref (sage)",
         "minimax-h3-ref (spectrum)",
         "minimax-h3-ref (style, vhs tape)",
-        "minimax-h3-ref (turbo)"
+        "minimax-h3-ref (turbo)",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "VAEEncodeTiled": {
@@ -2374,7 +2433,8 @@
         "minimax-h3-ref2v (turbo)",
         "minimax-h3-swap",
         "minimax-music3",
-        "upscale (SeedVR2)"
+        "upscale (SeedVR2)",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "VHS_BatchManager": {
@@ -2418,7 +2478,8 @@
         "minimax-h3-ref2v (spectrum)",
         "minimax-h3-ref2v (style, vhs tape)",
         "minimax-h3-ref2v (turbo)",
-        "upscale"
+        "upscale",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "VHS_SelectEveryNthImage": {
@@ -2632,7 +2693,8 @@
         "minimax-h3-ref2v (spectrum)",
         "minimax-h3-ref2v (style, vhs tape)",
         "minimax-h3-ref2v (turbo)",
-        "minimax-h3-swap"
+        "minimax-h3-swap",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors": {
@@ -2640,7 +2702,8 @@
       "input": "lora_name",
       "optional": false,
       "workflows": [
-        "minimax-h3-swap"
+        "minimax-h3-swap",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "minimax_h3_fl2va_bf16.safetensors": {
@@ -2729,7 +2792,8 @@
         "minimax-h3-ref2v (sage)",
         "minimax-h3-ref2v (spectrum)",
         "minimax-h3-ref2v (turbo)",
-        "minimax-h3-swap"
+        "minimax-h3-swap",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "minimax_h3_turbo_v4_step600_ema.safetensors": {
@@ -2785,7 +2849,8 @@
         "minimax-h3-ref2v (spectrum)",
         "minimax-h3-ref2v (style, vhs tape)",
         "minimax-h3-ref2v (turbo)",
-        "minimax-h3-swap"
+        "minimax-h3-swap",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "minimax_music3_dav.safetensors": {
@@ -2853,7 +2918,8 @@
         "minimax-h3-ref2v (spectrum)",
         "minimax-h3-ref2v (style, vhs tape)",
         "minimax-h3-ref2v (turbo)",
-        "minimax-h3-swap"
+        "minimax-h3-swap",
+        "voice-swap (MiniMax H3 as the voice model)"
       ]
     },
     "rife_v4.26.safetensors": {
@@ -2878,7 +2944,7 @@
       "input": "unet_name",
       "optional": true,
       "workflows": [
-        "upscale"
+        "upscale (SeedVR2)"
       ]
     },
     "seedvr2_ema_vae_fp16.safetensors": {
@@ -2886,7 +2952,7 @@
       "input": "vae_name",
       "optional": true,
       "workflows": [
-        "upscale"
+        "upscale (SeedVR2)"
       ]
     },
     "vh5tape-comfyui.safetensors": {
