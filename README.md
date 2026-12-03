@@ -5,7 +5,7 @@ prompt, attach a picture or a clip if you like, and your GPU does the rest. The
 app runs on Vercel (or your laptop); the models and the rendering stay on your
 machine.
 
-Website, demos and requirements: **[sorant.dev](https://sorant.dev)**.
+Website, demos, requirements and [tutorials](https://sorant.dev/tutorials): **[sorant.dev](https://sorant.dev)**.
 
 [![Watch the Soran’t trailer on YouTube: a 90-second tour of every
 workflow](docs/sizzle-reel.jpg)](https://www.youtube.com/watch?v=MYE2afstz_A)
@@ -269,12 +269,37 @@ The [full troubleshooting table](docs/setup.md#troubleshooting) has the rest.
 
 ## How-to videos
 
-Short walkthroughs, one per workflow.
+One short walkthrough per workflow, about 11 minutes in all. Watch them as a
+[YouTube playlist](https://www.youtube.com/playlist?list=PLQ5uO6QLrwSw), or on
+[sorant.dev/tutorials](https://sorant.dev/tutorials) with each one's steps written out.
+
+### Make something new
 
 | Video | Shows |
 | --- | --- |
-| <a href="https://www.youtube.com/watch?v=05MyrTtRSeA"><img src="docs/howto-character-swap.jpg" width="320" alt="Character swap how-to video"></a> | **[Character swap](https://www.youtube.com/watch?v=05MyrTtRSeA)** (1 min): pick a clip and a character, point out who to replace, and check the shots of a clip with cuts |
-| <a href="https://www.youtube.com/watch?v=-ZQhk0PRl00"><img src="docs/howto-music-video.jpg" width="320" alt="Music video how-to video"></a> | **[Music video](https://www.youtube.com/watch?v=-ZQhk0PRl00)** (1 min): one song and one picture become a music video, cut into scenes on the beats, rendered with the song under them and joined |
+| <a href="https://www.youtube.com/watch?v=Tfa6DBSsc-M"><img src="docs/howto/text-to-video.jpg" width="240" alt="Text to Video how-to video"></a> | **[Text to Video](https://www.youtube.com/watch?v=Tfa6DBSsc-M)** (0:46): one line becomes a clip with its soundtrack; pick the shape and length |
+| <a href="https://www.youtube.com/watch?v=s91zb6LtEjw"><img src="docs/howto/image-to-video.jpg" width="240" alt="Image to Video how-to video"></a> | **[Image to Video](https://www.youtube.com/watch?v=s91zb6LtEjw)** (0:48): your picture as the first frame, edited with a sentence first if you like |
+| <a href="https://www.youtube.com/watch?v=uAsyPVBXK38"><img src="docs/howto/reference-to-video.jpg" width="240" alt="Reference to Video how-to video"></a> | **[Reference to Video](https://www.youtube.com/watch?v=uAsyPVBXK38)** (1:05): up to four pictures become the cast of a new scene; keep the whole look, the face, the costume or only the style |
+| <a href="https://www.youtube.com/watch?v=KUIWD4ydHds"><img src="docs/howto/text-to-image.jpg" width="240" alt="Text to Image how-to video"></a> | **[Text to Image](https://www.youtube.com/watch?v=KUIWD4ydHds)** (0:46): stills on H3 Image from a sentence, then changed with the Edit button |
+| <a href="https://www.youtube.com/watch?v=PfqxNiKJJr8"><img src="docs/howto/music.jpg" width="240" alt="Music how-to video"></a> | **[Music](https://www.youtube.com/watch?v=PfqxNiKJJr8)** (0:54): a song from a description, with your lyrics or lyrics written for you |
+
+### Work on a clip or picture
+
+| Video | Shows |
+| --- | --- |
+| <a href="https://www.youtube.com/watch?v=swmOQEKzScM"><img src="docs/howto/character-swap.jpg" width="240" alt="Character swap how-to video"></a> | **[Character swap](https://www.youtube.com/watch?v=swmOQEKzScM)** (0:45): someone from a picture in place of someone in a clip, with a new voice if you like |
+| <a href="https://www.youtube.com/watch?v=oSmkh8E_WFc"><img src="docs/howto/voice-swap.jpg" width="240" alt="Voice swap how-to video"></a> | **[Voice swap](https://www.youtube.com/watch?v=oSmkh8E_WFc)** (0:52): find who talks when, then give one of them a new voice from a short recording |
+| <a href="https://www.youtube.com/watch?v=sZzfpA7FjW8"><img src="docs/howto/picture-swap.jpg" width="240" alt="Picture character swap how-to video"></a> | **[Picture character swap](https://www.youtube.com/watch?v=sZzfpA7FjW8)** (0:36): the same for a photo, in under a minute |
+| <a href="https://www.youtube.com/watch?v=YwV2GQdszpk"><img src="docs/howto/remix.jpg" width="240" alt="Remix how-to video"></a> | **[Remix](https://www.youtube.com/watch?v=YwV2GQdszpk)** (1:02): a new take on a clip: say only what changes, and everything else is kept |
+| <a href="https://www.youtube.com/watch?v=vsikhvIYUAM"><img src="docs/howto/extend.jpg" width="240" alt="Extend how-to video"></a> | **[Extend](https://www.youtube.com/watch?v=vsikhvIYUAM)** (0:44): carry a clip on from its last frame: same people, light and voices |
+| <a href="https://www.youtube.com/watch?v=tmtow4jspmw"><img src="docs/howto/upscale.jpg" width="240" alt="Upscale how-to video"></a> | **[Upscale](https://www.youtube.com/watch?v=tmtow4jspmw)** (0:40): a finished clip larger and sharper with RTX Video or SeedVR2, optionally at 48 fps |
+
+### Long videos, scene by scene
+
+| Video | Shows |
+| --- | --- |
+| <a href="https://www.youtube.com/watch?v=Qi2HSRhR0LE"><img src="docs/howto/music-video.jpg" width="240" alt="Music video how-to video"></a> | **[Music video](https://www.youtube.com/watch?v=Qi2HSRhR0LE)** (1:06): a song, its lyrics and a picture of the singer become a planned, rendered and joined music video |
+| <a href="https://www.youtube.com/watch?v=25hdKlB5HMA"><img src="docs/howto/multi-scene.jpg" width="240" alt="Multi-scene video how-to video"></a> | **[Multi-scene video](https://www.youtube.com/watch?v=25hdKlB5HMA)** (0:57): a paragraph becomes a short film: the director plans the scenes, each renders with its own sound, then join |
 
 ## Scripts
 
