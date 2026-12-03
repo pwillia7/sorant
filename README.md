@@ -104,7 +104,7 @@ It is only a front end: no model weights, no database, nothing expensive.
 | **GPU (VRAM)** | NVIDIA. **12 GB** minimum, **24 GB** recommended. 24 GB runs everything at full size (tested, RTX 3090); 12 and 16 GB cards work with smaller frames, shorter clips and longer runs. [Details](docs/setup.md#how-much-vram). |
 | **System RAM** | **16 GB** minimum, **64 GB** recommended. Model weights that do not fit on the card wait in RAM, so the less VRAM you have, the more this matters; with less RAM they spill to disk and runs get much slower. |
 | **Disk** | **43 GB** for Text to Video alone; **115.2 GB** for every workflow; **310.6 GB** with every optional extra. See below. |
-| **ComfyUI** | 0.45 or newer — tested on 0.46 — plus eight custom node packs. |
+| **ComfyUI** | 0.45 or newer — tested on 0.47 — plus eight custom node packs. |
 | **OS** | Windows or Linux for ComfyUI. Built and tested on Windows, which needs [one registry fix](docs/setup.md#on-windows-raise-the-gpu-timeout-first); others have set it up on Linux. macOS and AMD cards are untested and unlikely to manage the models. |
 | **For the app** | Node 20.9+ and pnpm. A free Vercel account to deploy it. To reach your ComfyUI from Vercel, a free DuckDNS name and a router you can forward a port on (Tailscale Funnel works without the router, but is too slow for long videos). An AI Gateway key is optional: the prompt rewrite can run on your own machine instead. |
 

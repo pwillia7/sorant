@@ -35,7 +35,7 @@ installing and downloading itself, and asks you only for passwords and keys.
 
 This is the part that takes effort; the app itself is a few minutes.
 
-You need a **recent ComfyUI**: **0.45 or newer**, tested on 0.46. MiniMax H3,
+You need a **recent ComfyUI**: **0.45 or newer**, tested on 0.47. MiniMax H3,
 MiniMax H3 Image, SeedVR2 and the newer video nodes are all built in, but only
 on a new enough build, and H3 Image arrived in 0.45. If the checker later reports a built-in class such as
 `MiniMaxH3ImageToVideo` or `CreateVideo` as missing, update ComfyUI rather than

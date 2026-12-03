@@ -127,7 +127,7 @@ On Linux, `git clone https://github.com/comfyanonymous/ComfyUI`, a venv, and its
 `requirements.txt` with the PyTorch build for their CUDA. Run it once to prove it
 starts, then carry on.
 
-**Hardware.** Tested on Windows, ComfyUI 0.45 through 0.46 (Text to Image needs 0.45 or newer), an RTX 3090 (24 GB) and
+**Hardware.** Tested on Windows, ComfyUI 0.45 through 0.47 (Text to Image needs 0.45 or newer), an RTX 3090 (24 GB) and
 64 GB of RAM. ComfyUI's Dynamic VRAM (NVIDIA, Windows and Linux, not WSL)
 streams weights from RAM, so VRAM limits speed and frame size rather than
 whether a model loads. Minimum 12 GB of VRAM and 16 GB of RAM; 24 GB and 64 GB
