@@ -287,9 +287,17 @@ export async function cancelPrompt(promptId: string): Promise<boolean> {
  */
 export async function restartComfy(): Promise<void> {
   // Manager 3.x serves POST /v2/manager/reboot; older ones GET /manager/reboot.
+  // Manager 4.5 (ComfyUI 0.47) answers a POST that is not JSON with a 400 and
+  // does not restart, so the POST carries an empty JSON body; older Managers
+  // ignore it.
   for (const [path, method] of [["/v2/manager/reboot", "POST"], ["/manager/reboot", "GET"]] as const) {
     try {
-      await comfyFetch(path, { method, timeoutMs: 15_000 });
+      await comfyFetch(
+        path,
+        method === "POST"
+          ? { method, timeoutMs: 15_000, headers: { "Content-Type": "application/json" }, body: "{}" }
+          : { method, timeoutMs: 15_000 },
+      );
       return;
     } catch (error) {
       if (error instanceof ComfyAuthError) throw error;
