@@ -241,7 +241,7 @@ const params: ParamDef[] = [
     id: "image_megapixels",
     label: "Working resolution",
     type: "slider",
-    default: 0.5,
+    default: 1,
     // 1, not 2: H3's native canvas is about 1 MP (1344×768 at 16:9), and
     // frames past it are slower without holding more detail. Cost grows
     // faster than the area — measured on a 3090 with turbo, 1 MP samples

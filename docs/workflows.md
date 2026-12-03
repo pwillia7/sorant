@@ -1148,7 +1148,7 @@ between a reference that costs about what a generated frame costs and one that
 costs nearly twice as much. The reference node has no opinion about the output:
 its canvas is a 768 short edge, and its only restraint is that it will not
 upscale. So a 1280×720 recording is conditioned on at 1280×704 — 901,120 pixels
-against the 504,832 of a frame at the default 0.5 MP, **1.8× the area, carried
+against the 504,832 of a frame at 0.5 MP, **1.8× the area, carried
 through every sampling step**. `ImageScaleToTotalPixels` takes it to 960×544
 instead, on the same **Frame size** control that sets the output, capped at
 `REF_MAX_MEGAPIXELS` so the top of that range does not drag a 2 MP reference

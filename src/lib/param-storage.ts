@@ -358,12 +358,31 @@ export function hydratePatches(workflows: WorkflowSummary[]): StoredPatches {
 
 export type StoredParams = Record<string, Record<string, ParamValue>>;
 
+/**
+ * Frame size's default went from 0.5 MP to 1 MP. Params are stored in full, so
+ * a 0.5 written before then is almost always the old default rather than a
+ * choice; it is dropped once so the new default shows. Any other size stays.
+ */
+const FRAME_SIZE_MIGRATION_KEY = "sorant-frame-size-1mp";
+const FRAME_SIZE_PARAMS = ["megapixels", "image_megapixels"];
+
+function migrateFrameSize(stored: StoredParams): StoredParams {
+  if (localStorage.getItem(FRAME_SIZE_MIGRATION_KEY)) return stored;
+  for (const values of Object.values(stored)) {
+    if (!values || typeof values !== "object") continue;
+    for (const id of FRAME_SIZE_PARAMS) if (values[id] === 0.5) delete values[id];
+  }
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
+  localStorage.setItem(FRAME_SIZE_MIGRATION_KEY, "done");
+  return stored;
+}
+
 export function readStoredParams(): StoredParams {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as StoredParams;
-    return parsed && typeof parsed === "object" ? parsed : {};
+    return parsed && typeof parsed === "object" ? migrateFrameSize(parsed) : {};
   } catch {
     return {};
   }

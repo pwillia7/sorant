@@ -54,8 +54,8 @@ memory for the video itself has to be on the card.
 | VRAM | What to expect |
 | --- | --- |
 | **24 GB** | Recommended. Everything, up to the app's limits — 1 MP frames, 20-second clips. Tested here on an RTX 3090. |
-| **16 GB** | Supported. Runs every workflow at the default **Frame size** (0.5 MP), more slowly than 24 GB, since more of each model streams from RAM. If a run fails out of memory, lower **Frame size** or **Duration** first. |
-| **12 GB** | Supported, the minimum. Two RTX 3060 reports: 864×480 for 5 seconds with Turbo in about 4.5 minutes, and on Linux the default 544×960 for 5 seconds in about 14 minutes with the local director. The second needed Dynamic VRAM off and no `--lowvram` — see [Troubleshooting](#troubleshooting). Keep to the default frame size or below, and short clips; the gateway rewrite is the easier choice. |
+| **16 GB** | Supported, more slowly than 24 GB, since more of each model streams from RAM. **Frame size** defaults to 1 MP; if a run fails out of memory, set it to 0.5 MP, or lower **Duration**. |
+| **12 GB** | Supported, the minimum. Two RTX 3060 reports: 864×480 for 5 seconds with Turbo in about 4.5 minutes, and on Linux the default 544×960 for 5 seconds in about 14 minutes with the local director. The second needed Dynamic VRAM off and no `--lowvram` — see [Troubleshooting](#troubleshooting). Set **Frame size** to 0.5 MP or below (the default is 1 MP), and keep clips short; the gateway rewrite is the easier choice. |
 | **Under 12 GB** | Not supported. |
 
 What helps on a smaller card:

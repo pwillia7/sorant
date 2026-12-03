@@ -277,7 +277,7 @@ const VIDEO_AUDIO_KEEP_DEFAULT = "speech" as const;
  * needs more resolution than the video being made — but the reference node has
  * no opinion about the output's size, only about its own canvas. Left alone it
  * keeps a 1280x720 recording at 1280x704, which is 1.8x the *area* of a frame
- * at the default 0.5 MP: every reference frame then costs more than a generated
+ * at 0.5 MP: every reference frame then costs more than a generated
  * one, through every sampling step.
  *
  * So the clip is scaled to the output's own frame size, capped here. The cap
@@ -1656,7 +1656,7 @@ const params: ParamDef[] = [
     id: "megapixels",
     label: "Frame size",
     type: "slider",
-    default: 0.5,
+    default: 1,
     // 1, not 2: H3's native canvas is about 1 MP (1344×768 at 16:9), and
     // frames past it are slower without holding more detail. Cost grows
     // faster than the area — measured on a 3090 with turbo, 1 MP samples

@@ -419,7 +419,7 @@ export function plannedVideo(spec: PlannedVideoSpec) {
       id: "megapixels",
       label: "Frame size",
       type: "slider",
-      default: 0.5,
+      default: 1,
       min: 0.1,
       max: 1,
       step: 0.05,
