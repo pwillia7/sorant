@@ -2,15 +2,22 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { JobsController } from "@/hooks/use-jobs";
-import { clipRef, soundRef } from "@/hooks/use-long-swap";
+import { clipRef } from "@/hooks/use-long-swap";
 import { isSilentClip } from "@/lib/audio-track";
 import { api } from "@/lib/client";
-import type { Job, MusicVideoPart, MusicVideoTag } from "@/lib/jobs";
+import type { Job, JobOutput, MusicVideoPart, MusicVideoTag } from "@/lib/jobs";
 import type { RunModes } from "@/lib/workflows/modes";
 import { CHAIN_FPS, chainValue, chainWindows, type ChainWindow } from "@/lib/workflows/chain";
 import type { ParamValue, WorkflowSummary } from "@/lib/workflows/types";
 import { parseVoicePlan, VOICE_PLAN_PARAM, voiceSpans } from "@/lib/workflows/voice";
-import { planPauses, revoiceWindows, spansIn, windowRange, windowValue } from "@/lib/workflows/voice-windows";
+import {
+  isRawPart,
+  planPauses,
+  revoiceWindows,
+  spansIn,
+  windowRange,
+  windowValue,
+} from "@/lib/workflows/voice-windows";
 
 /**
  * A Remix of a clip longer than one window, as a chain of runs (chain.ts).
@@ -126,6 +133,19 @@ export function windowFrames(project: Pick<ClipChainProject, "windows" | "second
   }
   if (index < project.windows.length - 1) return window.frames;
   return Math.max(1, Math.round(project.seconds * CHAIN_FPS) - window.start);
+}
+
+/**
+ * A voice part's saved sound: `raw` the take the join reads (H3's whole
+ * window, redrawn), `preview` the take laid over the window's own sound
+ * inside the chosen lines, which parts from before 0.39.2 do not have.
+ */
+export function voicePartFiles(job: Job | undefined): { raw?: JobOutput; preview?: JobOutput } {
+  if (job?.phase !== "done") return {};
+  const sounds = job.outputs.filter(
+    (file) => (file.type || "output") === "output" && /\.(flac|wav|mp3)$/i.test(file.filename),
+  );
+  return { raw: sounds.find((file) => isRawPart(file.filename)), preview: sounds.find((file) => !isRawPart(file.filename)) };
 }
 
 const randomSeed = () => Math.floor(Math.random() * 2 ** 31);
@@ -424,7 +444,8 @@ export function useClipChain({
     const source = String(project.values[chain.clipParam] ?? "");
     if (project.kind === "voice") {
       const windows = windowJobs.map((job, index) => {
-        const file = job ? soundRef(job) : null;
+        const raw = voicePartFiles(job).raw;
+        const file = raw ? `${raw.subfolder ? `${raw.subfolder}/` : ""}${raw.filename} [output]` : null;
         return file ? { file, start: project.windows[index].start / CHAIN_FPS } : null;
       });
       if (windows.some((window) => window === null)) {

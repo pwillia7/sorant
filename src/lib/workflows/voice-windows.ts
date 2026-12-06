@@ -122,6 +122,23 @@ export function revoiceWindows(seconds: number, pauses: Array<[number, number]> 
   }
 }
 
+/**
+ * What a chained window's run saves. The raw take is H3's sound for the whole
+ * window — every voice, the music, the room, all redrawn — which is what the
+ * join needs, since it keeps only the chosen lines. It is no preview of the
+ * result, so the run also saves one: the take spliced over the window's own
+ * sound inside the chosen lines, as the join will. The raw take's name ends
+ * in "raw", which ranks it after the preview wherever a run's first output is
+ * shown (see `collectOutputs`).
+ */
+export const PART_RAW_PREFIX = "audio/voice_part_raw";
+export const PART_PREVIEW_PREFIX = "audio/voice_part";
+
+/** Whether a saved file is a part's raw take: "voice_part_raw_…", or "voice_window_…" from 0.39.0 and 0.39.1, which saved nothing else. */
+export function isRawPart(filename: string): boolean {
+  return /^voice_part_raw_|^voice_window_/.test(filename);
+}
+
 /** A window's stretch of the clip, in seconds. */
 export function windowRange(window: RevoiceWindow): [number, number] {
   return [window.start / REVOICE_FPS, (window.start + window.frames) / REVOICE_FPS];

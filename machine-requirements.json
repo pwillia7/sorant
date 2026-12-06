@@ -1,5 +1,5 @@
 {
-  "fingerprint": "276540f787ead3b6",
+  "fingerprint": "b2c5d74d955e0a95",
   "comfyui": {
     "min": "0.45.0"
   },
@@ -2023,6 +2023,7 @@
       "inputs": [
         "expected_speakers",
         "threshold",
+        "video",
         "voice"
       ],
       "optional": false,

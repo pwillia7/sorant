@@ -591,6 +591,8 @@ export async function readFileRange(
  */
 const VIDEO_EXTENSIONS = /\.(mp4|webm|mkv|mov|m4v|gif|webp)$/i;
 const KEY_PRIORITY = ["videos", "gifs", "animated", "images", "audio"];
+/** A SaveAudio or SaveVideo prefix ending in "raw": "voice_part_raw_00001_.flac". */
+const RAW_OUTPUT = /_raw_\d+_?\.\w+$/;
 
 export function collectOutputs(entry: ComfyHistoryEntry): ComfyFileRef[] {
   const files: Array<{ ref: ComfyFileRef; rank: number }> = [];
@@ -613,6 +615,10 @@ export function collectOutputs(entry: ComfyHistoryEntry): ComfyFileRef[] {
             // loads clips — the music video's stitch loads one per scene —
             // reports each loader's input and each trim's temp file too.
             (ref.type && ref.type !== "output" ? 1000 : 0) +
+            // A file saved for a later step rather than to be looked at — a
+            // long voice swap part's raw take, kept for the join beside its
+            // preview — after what the run made to be seen.
+            (RAW_OUTPUT.test(ref.filename) ? 200 : 0) +
             (looksLikeVideo ? 0 : 100) +
             (keyRank === -1 ? 50 : keyRank),
         });

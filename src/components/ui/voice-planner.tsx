@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { StatusPayload } from "@/app/api/status/route";
 import { api, ApiError } from "@/lib/client";
 import type { ParamValue } from "@/lib/workflows/types";
-import { parseVoicePlan, type VoicePlan, type VoiceSegment } from "@/lib/workflows/voice";
+import { cleanFaces, parseVoicePlan, type VoicePlan, type VoiceSegment } from "@/lib/workflows/voice";
 import { VOICE_SPEAKERS_ID } from "@/lib/workflows/voice-swap";
 import { inputVideoUrl } from "./box-picker";
 import { Button, Spinner } from "./button";
@@ -15,7 +15,9 @@ import { Button, Spinner } from "./button";
  *
  * "Find the voices" runs the voice pack's Find Speakers on the clip (the
  * `voice-speakers` tool): the voice separated from everything else, cut into
- * the stretches where someone talks, and grouped by who it sounds like. The
+ * the stretches where someone talks, and grouped by who it sounds like and,
+ * on a clip, by whose lips are seen moving with it; a speaker seen talking
+ * comes back with a picture of their face. The
  * stretches come back on a timeline, coloured by speaker. Ticking a speaker
  * gives all of their stretches the new voice; a stretch can be ticked or
  * unticked on its own, moved to another speaker, or added by hand where the
@@ -39,7 +41,7 @@ const fmt = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart
 interface Found {
   duration: number;
   segments: Array<{ start: number; end: number; speaker: string }>;
-  speakers: Array<{ id: string; seconds: number }>;
+  speakers: Array<{ id: string; seconds: number; face?: string }>;
 }
 
 export function VoicePlanner({
@@ -99,10 +101,12 @@ export function VoicePlanner({
           }
           // The one who talks most is ticked to start with: usually who the clip is about.
           const first = found.speakers[0]?.id;
+          const faces = cleanFaces(Object.fromEntries(found.speakers.filter((s) => s.face).map((s) => [s.id, s.face])));
           write({
             source: scanned,
             duration: found.duration,
             segments: found.segments.map((s) => ({ ...s, on: s.speaker === first })),
+            ...(faces ? { faces } : {}),
           });
           return finish(null);
         }
@@ -213,7 +217,7 @@ export function VoicePlanner({
           <>
             <span className="flex items-center gap-2 text-[12px] text-fg-muted" role="status">
               <Spinner className="size-3.5" />
-              {stage === "waiting" ? "Waiting for the run in progress to finish…" : "Listening for who talks when…"}
+              {stage === "waiting" ? "Waiting for the run in progress to finish…" : "Finding who talks when…"}
             </span>
             <Button variant="quiet" size="xs" onClick={() => void cancel()}>
               Cancel
@@ -226,7 +230,7 @@ export function VoicePlanner({
               size="sm"
               onClick={() => void find()}
               disabled={disabled}
-              title="Separates the voice from the clip and groups its stretches by who they sound like. About 20 seconds."
+              title="Separates the voice, then groups its stretches by who they sound like and, in a clip, by whose lips move with them. About 20 seconds, plus about 30 seconds a minute of video."
             >
               <AudioLines className="size-3.5 stroke-2" aria-hidden />
               {plan && !stale ? "Find them again" : "Find the voices"}
@@ -287,7 +291,18 @@ export function VoicePlanner({
                     aria-label={`Give speaker ${speaker} the new voice`}
                     className="size-3.5 accent-[var(--color-accent)]"
                   />
-                  <span className="size-2.5 rounded-full" style={{ background: colorOf(speaker, order) }} aria-hidden />
+                  {plan.faces?.[speaker] ? (
+                    // eslint-disable-next-line @next/next/no-img-element -- a small inline JPEG from the plan, not a served image
+                    <img
+                      src={plan.faces[speaker]}
+                      alt=""
+                      className="size-10 rounded-sm object-cover"
+                      style={{ boxShadow: `0 0 0 2px ${colorOf(speaker, order)}` }}
+                      title={`Seen saying speaker ${speaker}'s lines`}
+                    />
+                  ) : (
+                    <span className="size-2.5 rounded-full" style={{ background: colorOf(speaker, order) }} aria-hidden />
+                  )}
                   <span className="font-medium text-fg">{speaker === MANUAL ? "Added by hand" : `Speaker ${speaker}`}</span>
                   <span className="text-fg-subtle tabular-nums">{seconds.toFixed(1)} s</span>
                   <Button

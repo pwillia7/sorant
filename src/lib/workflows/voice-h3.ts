@@ -298,7 +298,8 @@ export function clipWindows(seconds: number, plan: VoicePlan | null): RevoiceWin
  * of speech, or the chosen ones as JSON.
  *
  * - With `window` (a chained run), it is that window, and what it returns is
- *   the window's new sound alone, for the join.
+ *   the window's new sound alone, for the join; `REVOICE_PREVIEW` is the same
+ *   sound laid over the window's own inside the chosen lines, to listen to.
  * - Without, the clip has to fit one window, and the result is spliced over
  *   the clip's sound inside the chosen lines.
  */
@@ -357,11 +358,21 @@ export function finalizeRevoice(
     }),
   );
   if (window) {
-    delete graph[WINDOW + "splice"];
+    // The preview: the take over the window's own sound inside the chosen
+    // lines, as the join will lay it, with the same loudness match.
+    const splice = graph[WINDOW + "splice"].inputs;
+    splice.original = [WINDOW + "window", 1];
+    splice.offset = 0;
+    splice.spans = JSON.stringify(inside.map(([a, b]) => [round(a - range[0]), round(b - range[0])]));
     return [WINDOW + "decode", 0];
   }
   return [WINDOW + "splice", 0];
 }
+
+const round = (n: number) => Math.round(n * 1000) / 1000;
+
+/** Where a chained window's preview comes from: see `finalizeRevoice`. */
+export const REVOICE_PREVIEW: [string, number] = [WINDOW + "splice", 0];
 
 /** Remove every H3 node, for a run on one of the voice models. */
 export function removeRevoice(graph: ComfyGraph): void {

@@ -33,7 +33,8 @@ export const VOICE_PLAN_PARAM = "voice_plan";
 export const VOICE_REFERENCE_PARAM = "voice_reference";
 export const VOICE_ENGINE_PARAM = "voice_engine";
 export const VOICE_CLEAN_UP_PARAM = "voice_clean_up";
-const PLAN_MAX_LENGTH = 60_000;
+/** Room for a long clip's stretches and a face picture (about 4 KB) per speaker. */
+const PLAN_MAX_LENGTH = 120_000;
 
 export const VOICE_ENGINES = [
   {
@@ -98,6 +99,21 @@ export interface VoicePlan {
   source: string;
   duration: number;
   segments: VoiceSegment[];
+  /** A small JPEG data URL per speaker seen saying their lines, when the clip's faces were read. */
+  faces?: Record<string, string>;
+}
+
+const FACE_URL = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
+const FACE_MAX_LENGTH = 16_000;
+
+/** Keeps only face pictures that are what Find Speakers sends: small inline JPEGs. */
+export function cleanFaces(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const out: Record<string, string> = {};
+  for (const [id, url] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof url === "string" && url.length <= FACE_MAX_LENGTH && FACE_URL.test(url) && /^[A-Z]{1,2}\d*$/.test(id)) out[id] = url;
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 export function parseVoicePlan(raw: ParamValue | undefined): VoicePlan | null {
@@ -109,7 +125,8 @@ export function parseVoicePlan(raw: ParamValue | undefined): VoicePlan | null {
       if (typeof s.start !== "number" || typeof s.end !== "number" || !(s.end > s.start)) return null;
       if (typeof s.speaker !== "string" || typeof s.on !== "boolean") return null;
     }
-    return plan;
+    const faces = cleanFaces(plan.faces);
+    return { source: plan.source, duration: plan.duration, segments: plan.segments, ...(faces ? { faces } : {}) };
   } catch {
     return null;
   }

@@ -429,6 +429,20 @@ card with a video model:
   quick turns: 93% of frames right for a woman and a man, 89% for two men;
   single voices stay one speaker. Shouting can split one voice in two — the
   planner's per-stretch speaker choice fixes that.
+- **Find Speakers on a clip also reads the faces** (`video` input, set by
+  `voice-speakers` whenever the source is a clip): OpenCV's YuNet finds faces
+  on every other frame at 25 fps, 960 wide; faces are followed within each
+  shot; LR-ASD (MIT, vendored) scores whose lips move with the voice; SFace
+  groups the faces into people across shots. A 1.5 s stretch one face is
+  clearly seen saying names that voice; the rest of the speech goes to the
+  person whose seen-speaking voice samples it is nearest (top-3 mean ≥ 0.35),
+  or to a new speaker (someone off screen). Each speaker seen talking comes
+  back with a 72 px face picture, kept in the plan. On a 122 s multi-scene H3
+  clip whose voices drift scene to scene, the hand-corrected speaker's speech
+  found went from 63% to 83–86%, lines mostly missed from 5 of 13 to 2; about
+  30 s more a minute of video (2026-12-06). Audio-only tweaks tried first —
+  per-line decisions, larger WeSpeaker ResNets, spectral clustering, seeded
+  from the person's own lines — did not beat the voices-only finder.
 - **Convert Voice** gives the chosen stretches the new voice. Stretches within
   6 s of each other are converted together with 3 s of the track either side
   as context, then spliced back with 40 ms fades and matched to the original's
@@ -562,7 +576,8 @@ the schedule. How far is the *Strength* control (`BasicScheduler`'s denoise),
 
 **Who changes.** *Find the voices* runs `voice-speakers` (a tool, not in the
 picker): the clip's voice separated, then Find Speakers, whose JSON comes back
-as the run's brief. The planner shows each speaker's stretches on a timeline;
+as the run's brief. The planner shows each speaker, with the face seen saying
+their lines when there is one, and their stretches on a timeline;
 ticking a speaker gives all of theirs the new voice, a stretch can be ticked on
 its own, moved to another speaker, or added by hand. The plan is kept whole
 (`voice.ts`) and refused if it was made on a different clip. With no plan,

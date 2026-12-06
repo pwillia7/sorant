@@ -1,7 +1,7 @@
 "use client";
 
 import { LoaderCircle, RotateCcw } from "lucide-react";
-import { windowFrames, type ClipChainController } from "@/hooks/use-clip-chain";
+import { voicePartFiles, windowFrames, type ClipChainController } from "@/hooks/use-clip-chain";
 import { withToken } from "@/lib/client";
 import { totalRenderMs, type Job } from "@/lib/jobs";
 import { CHAIN_FPS } from "@/lib/workflows/chain";
@@ -16,11 +16,16 @@ import { Button } from "./ui/button";
  * done, and the joined video once there is one. See use-clip-chain.ts.
  */
 
-/** A finished part's saved sound, for a voice chain's parts. */
-function soundUrl(job: Job | undefined): string | undefined {
-  return job?.phase === "done"
-    ? job.outputs.find((file) => (file.type || "output") === "output" && /\.(flac|wav|mp3)$/i.test(file.filename))?.url
-    : undefined;
+/**
+ * What a voice part's player plays, and what it says it is: the preview of
+ * what the join will make of the part, or — for a part made before there were
+ * previews — H3's raw take, which redraws every sound in its window, labelled
+ * as such so it is not mistaken for the result.
+ */
+function partSound(job: Job | undefined): { url: string; raw: boolean } | undefined {
+  const { raw, preview } = voicePartFiles(job);
+  if (preview) return { url: preview.url, raw: false };
+  return raw ? { url: raw.url, raw: true } : undefined;
 }
 
 const icon = { className: "size-3 shrink-0 stroke-2", "aria-hidden": true } as const;
@@ -65,7 +70,7 @@ export function ClipChainPanel({ chain }: { chain: ClipChainController }) {
         ? "Every part is done. Joining their sound…"
         : stopped && !active
           ? "Stopped. Resume sends the parts that are not done; the finished ones are kept."
-          : "H3 re-voices the clip a window at a time; parts with no chosen line are left as they are. Each part is queued at once, then their sound is joined, with each seam put in a pause where the parts overlap. Closing this tab does not stop the queue; the join is sent when the page next sees every part done."
+          : "H3 re-voices the clip a window at a time, redrawing all of a window's sound; the join keeps only your chosen lines and the clip's own sound everywhere else. Parts with no chosen line are not run. Each part's player plays it as it will be joined. Closing this tab does not stop the queue; the join is sent when the page next sees every part done."
     : joined
     ? continuous
       ? "Joined. Redo a part with a new seed and it and every part after it are remixed again, then joined."
@@ -156,7 +161,7 @@ export function ClipChainPanel({ chain }: { chain: ClipChainController }) {
         {project.windows.map((window, index) => {
           const job = windowJobs[index];
           const url = voice ? undefined : videoUrl(job);
-          const sound = voice ? soundUrl(job) : undefined;
+          const sound = voice ? partSound(job) : undefined;
           const [from, to] = span(index);
           return (
             <li
@@ -177,7 +182,20 @@ export function ClipChainPanel({ chain }: { chain: ClipChainController }) {
                 />
               ) : null}
               {sound ? (
-                <audio controls preload="none" src={withToken(sound)} className="h-8 w-full" aria-label={`Part ${index + 1}'s new sound`} />
+                <>
+                  <audio
+                    controls
+                    preload="none"
+                    src={withToken(sound.url)}
+                    className="h-8 w-full"
+                    aria-label={sound.raw ? `Part ${index + 1}, H3's raw take` : `Part ${index + 1}, as it will be joined`}
+                  />
+                  <p className={`text-[11px] leading-snug ${sound.raw ? "text-warning" : "text-fg-subtle"}`}>
+                    {sound.raw
+                      ? "Raw take: H3 redraws every sound in the window. Only your chosen lines are kept in the joined video."
+                      : "Your chosen lines in the new voice; everything else as it was."}
+                  </p>
+                </>
               ) : null}
               <div className="flex flex-wrap items-center gap-1">
                 <SegmentBadge

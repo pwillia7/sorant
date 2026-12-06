@@ -276,6 +276,7 @@ public with no Hugging Face account needed:
 | --- | --- | ---: |
 | Voice separator (BS-RoFormer) | `1Mohammad/model_bs_roformer` | 0.6 GB |
 | Speaker finder (English CAM++) | `Wespeaker/wespeaker-voxceleb-campplus-LM` | 0.07 GB |
+| Speaker finder on a clip: faces (YuNet, SFace) | `opencv/face_detection_yunet`, `opencv/face_recognition_sface` (the lip model, LR-ASD, ships in the pack) | 0.04 GB |
 | Seed-VC v1 (the default) | `Plachta/Seed-VC`, `openai/whisper-small`, `nvidia/bigvgan_v2_22khz_80band_256x`, `funasr/campplus` | 1.7 GB |
 | Seed-VC v2 | `Plachta/Seed-VC` v2, `Plachta/ASTRAL-quantization`, `facebook/hubert-large-ll60k` | +2.1 GB |
 | Vevo2 (non-commercial) | `RMSnow/Vevo2` (tokenizer, flow matching, vocoder), OpenAI's whisper medium | 4.3 GB |

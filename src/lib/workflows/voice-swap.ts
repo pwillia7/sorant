@@ -8,9 +8,10 @@ import {
   H3_STRENGTH_PARAM,
   removeRevoice,
   REVOICE_NODE_IDS,
+  REVOICE_PREVIEW,
   revoiceNodes,
 } from "./voice-h3";
-import { parseWindowValue } from "./voice-windows";
+import { PART_PREVIEW_PREFIX, PART_RAW_PREFIX, parseWindowValue } from "./voice-windows";
 
 /**
  * Voice swap: a clip or a sound file with the speech given another voice.
@@ -247,8 +248,14 @@ export const voiceSwap: WorkflowDef = {
       graph.soundtrack.inputs.audio = sound;
       graph.save_audio.inputs.audio = sound;
       if (window) {
-        // A chained window: its new sound alone, for the Voice join.
-        graph.save_audio.inputs.filename_prefix = "audio/voice_window";
+        // A chained window: its raw take for the Voice join, and a preview
+        // of what the join will make of it. See PART_RAW_PREFIX.
+        graph.save_audio.inputs.filename_prefix = PART_RAW_PREFIX;
+        graph.save_preview = {
+          class_type: "SaveAudio",
+          inputs: { audio: REVOICE_PREVIEW, filename_prefix: PART_PREVIEW_PREFIX },
+          _meta: { title: "Save Audio (the part, as the join will lay it)" },
+        };
         delete graph.video;
         delete graph.soundtrack;
         delete graph.save_video;
@@ -363,7 +370,8 @@ const speakersGraph: ComfyGraph = {
   voice_sep: voiceNodes(["video_sound", 0]).voice_sep,
   "speakers:brief": {
     class_type: "SorantVoiceFindSpeakers",
-    inputs: { voice: ["voice_sep", 0], expected_speakers: 0, threshold: 0.55 },
+    // `video`: the clip, for its faces; left empty for a sound file.
+    inputs: { voice: ["voice_sep", 0], expected_speakers: 0, threshold: 0.55, video: "" },
     _meta: { title: "Speakers" },
   },
 };
@@ -372,7 +380,8 @@ export const voiceSpeakers: WorkflowDef = {
   id: VOICE_SPEAKERS_ID,
   name: "Find the voices",
   description: "Finds who talks when in a clip, for the voice planner.",
-  estimatedSeconds: 25,
+  /** A minute of video: separation, then the faces (about 30 s a minute) and the voices. */
+  estimatedSeconds: 60,
   tool: true,
   graph: speakersGraph,
   params: [
@@ -402,6 +411,8 @@ export const voiceSpeakers: WorkflowDef = {
   finalize(graph, values) {
     const source = sourceOf(values);
     graph.voice_sep.inputs.audio = keepSource(graph, source.kind);
+    // A clip's faces say whose lips move with each line, and give each speaker a picture.
+    graph["speakers:brief"].inputs.video = source.kind === "video" ? source.file : "";
   },
   finalizeCases: [
     { name: "a clip", values: { [VIDEO_PARAM]: "clip.mp4" } },
