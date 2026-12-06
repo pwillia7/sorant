@@ -551,6 +551,11 @@ the schedule. How far is the *Strength* control (`BasicScheduler`'s denoise),
   of the clip, decoding every one before the window, and held 1.7 GB of
   512-high frames per window. A window past the clip's end is padded with the
   last frame and silence, so it is always the grid length it asked for.
+- **Loudness.** H3's sound comes back louder than it went in: on a 122 s
+  clip its windows were 1.6–2.9 times as loud as the original and peaked at
+  full scale. Splice Sound and Join Windows (`match_loudness`) bring each
+  window to the clip's loudness inside the chosen lines it replaces (or the
+  whole window, when they cover under half a second of it), within 12 dB.
 - About 75 s a window on a 3090, plus the transcription and the model loads:
   a 70 s clip with lines in all six windows took 13.5 min.
 - Clips only: there is no picture in a sound file.

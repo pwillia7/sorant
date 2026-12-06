@@ -33,7 +33,9 @@ const graph: ComfyGraph = {
   },
   join: {
     class_type: "SorantVoiceJoinWindows",
-    inputs: { original: ["sound", 0], windows: "[]", spans: "", fade: 0.04, seam_fade: 0.1 },
+    // Each window brought to the clip's loudness where it replaces it: H3's
+    // sound comes back louder than it went in.
+    inputs: { original: ["sound", 0], windows: "[]", spans: "", fade: 0.04, seam_fade: 0.1, match_loudness: true },
     _meta: { title: "Join Windows (the new sound, over the clip's)" },
   },
   soundtrack: {
