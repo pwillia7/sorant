@@ -527,14 +527,30 @@ the schedule. How far is the *Strength* control (`BasicScheduler`'s denoise),
   words as one line for everybody put someone else's words into short chosen
   lines. A prompt of the words alone, with no description of the scene, did as
   well as one with it.
-- **Windows.** H3 makes about 15 s at most, so `finalize` cuts the clip into
-  311-frame windows (12.96 s) from the length the browser measured. Any tail
-  gets one more window laid against the clip's end, at least 124 frames where
-  the clip allows. A window with none of the chosen lines in it isn't run.
-  Splice Sound lays each window's result over the clip's sound inside the
-  chosen lines, with 40 ms fades. Seams between windows are crossfades, and
-  outside the lines the sound is the clip's own. The last 4 frames are left
-  as they are, because the browser's measurement can run past the picture.
+- **Windows** (`voice-windows.ts`). H3 makes about 15 s at most. A clip of up
+  to one 311-frame window (12.96 s, give or take 4 frames) is one run, rounded
+  up onto H3's grid and padded past the end; Splice Sound lays its result over
+  the clip's sound inside the chosen lines, with 40 ms fades, and outside them
+  the sound is the clip's own.
+- **A longer clip is a chain**, one window per run (`voice_window`), sent and
+  joined by the page as a long Remix is (`use-clip-chain.ts`, chain kind
+  "voice"). Each run holds one window, not the whole clip — one run for a
+  long clip kept every window's frames and sound in RAM until the end — a
+  failure costs one window and Resume carries on, and the panel shows each
+  part. Windows overlap by a second; with a voice plan, a window is cut
+  shorter (down to 209 frames) when that puts its overlap in a pause between
+  stretches of speech. Only windows with a chosen line in them are sent. Each
+  returns its window's new sound alone, and the Voice join (`voice-join`, a
+  tool) lays them together with Join Windows, which puts each seam where, in
+  the overlap, the two takes differ least and are quietest, crossfaded over
+  100 ms. It then splices that over the clip's sound inside the chosen lines
+  and puts it on the clip with the picture copied. Cutting at a fixed time had
+  put a seam inside words every 13 s, with 80 ms of the old voice in it.
+- **Load Window** reads a window by seeking to it and scaling each frame as it
+  is converted, to about 0.25 MP. VHS's loader counted frames from the start
+  of the clip, decoding every one before the window, and held 1.7 GB of
+  512-high frames per window. A window past the clip's end is padded with the
+  last frame and silence, so it is always the grid length it asked for.
 - About 75 s a window on a 3090, plus the transcription and the model loads:
   a 70 s clip with lines in all six windows took 13.5 min.
 - Clips only: there is no picture in a sound file.

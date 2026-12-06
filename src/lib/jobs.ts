@@ -169,9 +169,10 @@ export interface MusicVideoTag {
   /**
    * Set on a multi-scene video's runs, and on a long Character swap's, whose
    * "scenes" are the segments of one clip (use-long-swap.ts). A music video's
-   * runs have none. A long Remix's are "remix" (use-clip-chain.ts).
+   * runs have none. A long Remix's are "remix" and a long H3 Voice swap's
+   * "voice" (use-clip-chain.ts).
    */
-  kind?: "story" | "swap" | "remix";
+  kind?: "story" | "swap" | "remix" | "voice";
 }
 
 /** "voice": a long Character swap's sound, given a new voice once for both of its joins. */
@@ -932,7 +933,9 @@ function musicVideoGroup(projectId: string, members: Job[]): MusicVideoGroup {
       ? "Character swap"
       : kind === "remix"
         ? "Remix"
-        : kind === "story"
+        : kind === "voice"
+          ? "Voice swap"
+          : kind === "story"
           ? "Multi-scene video"
           : "Music video";
   const title = newestFirst.find((job) => job.musicVideo?.title)?.musicVideo?.title?.trim() || label;
@@ -942,7 +945,7 @@ function musicVideoGroup(projectId: string, members: Job[]): MusicVideoGroup {
     label,
     title,
     sceneCount,
-    noun: kind === "swap" || kind === "remix" ? "segment" : "scene",
+    noun: kind === "swap" || kind === "remix" || kind === "voice" ? "segment" : "scene",
     jobs: newestFirst,
     parts,
     untagged,

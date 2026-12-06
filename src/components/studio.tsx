@@ -41,8 +41,8 @@ import { SorantMark } from "@/components/sorant-logo";
 import { useJobs } from "@/hooks/use-jobs";
 import { useMusicVideo } from "@/hooks/use-music-video";
 import { useLongSwap } from "@/hooks/use-long-swap";
-import { useClipChain } from "@/hooks/use-clip-chain";
-import { isChained } from "@/lib/workflows/chain";
+import { useClipChain, VOICE_CHAIN_STORAGE_KEY } from "@/hooks/use-clip-chain";
+import { chainApplies } from "@/lib/workflows/chain";
 import { useCompat } from "@/hooks/use-compat";
 import { isActive, isRerunnable, isRetryable, lostTrackOf, type Job } from "@/lib/jobs";
 import { restoreFrom } from "@/lib/restore";
@@ -114,6 +114,17 @@ const SWAP_STITCH: WorkflowSummary = {
   id: "multi-scene-stitch",
   name: "Character swap",
   description: "Joins a long Character swap's segments.",
+  hasAudio: true,
+  tool: true,
+  params: [],
+  patches: [],
+};
+
+/** What a long H3 Voice swap's windows are joined with: a tool, like the stitch above. */
+const VOICE_JOIN: WorkflowSummary = {
+  id: "voice-join",
+  name: "Voice swap",
+  description: "Joins a long clip's re-voiced windows and puts the sound on the clip.",
   hasAudio: true,
   tool: true,
   params: [],
@@ -1056,11 +1067,20 @@ function Workbench({
   });
   // A Remix of a clip past one window, sent as a chain of windows and joined
   // here. Always mounted, like the swap's. See use-clip-chain.ts.
-  const clipChain = useClipChain({
-    workflow: workflows.find((workflow) => workflow.chain !== undefined),
+  const remixChain = useClipChain({
+    workflow: workflows.find((workflow) => workflow.chain !== undefined && workflow.chain.kind !== "voice"),
     stitchWorkflow: SWAP_STITCH,
     jobs,
   });
+  // A long Voice swap on H3, the same way: one window per run, their sound
+  // joined. Its own project, so it and a long remix can run side by side.
+  const voiceChain = useClipChain({
+    workflow: workflows.find((workflow) => workflow.chain?.kind === "voice"),
+    stitchWorkflow: VOICE_JOIN,
+    jobs,
+    storageKey: VOICE_CHAIN_STORAGE_KEY,
+  });
+  const clipChain = selected?.chain?.kind === "voice" ? voiceChain : remixChain;
   /** The planned video on screen, or the music video's when neither is. */
   const musicVideo = picked?.scenes?.kind === "story" ? multiScene : musicVideoKind;
   // The takes and upscales the music video is using, so its entry in the
@@ -1100,8 +1120,9 @@ function Workbench({
       showTab("result");
       return;
     }
-    // Remix's equivalent: a clip past one window goes as a chain of windows.
-    if (selected.chain && isChained(values[selected.chain.lengthParam])) {
+    // Remix's equivalent: a clip past one window goes as a chain of windows,
+    // and so does a Voice swap on H3.
+    if (selected.chain && chainApplies(selected.chain, values)) {
       clipChain.start(values, { ...modes, lowVram, localDirector: runDirector, rewriteModel });
       setClipNotice(null);
       showTab("result");

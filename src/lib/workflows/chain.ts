@@ -1,5 +1,6 @@
 import { TAIL_FRAMES } from "./latent-tail";
 import type { ParamValue } from "./types";
+import { revoiceWindows } from "./voice-windows";
 
 /**
  * A clip too long for one run, sent as windows of it and joined at the end.
@@ -75,6 +76,25 @@ export interface ClipChain {
    * clip hand-off names it (`tailFileFor`). See the top of this file.
    */
   continuous?: { param: string; tailParam: string };
+  /**
+   * What the windows are. "remix", the default: `chainWindows`, each take a
+   * video, joined end to end by the multi-scene join. "voice": Voice swap's H3
+   * windows (voice-windows.ts), which overlap, each take the window's new
+   * sound alone, joined by the Voice join (voice-join.ts) under the clip's
+   * untouched picture.
+   */
+  kind?: "remix" | "voice";
+  /** The chain applies only while this control has this value: Voice swap's only chains with H3. */
+  when?: { param: string; is: string };
+  /** The seed fixed once for every window, so each is the same run: `seed` unless named. */
+  seedParam?: string;
+}
+
+/** Whether a run with these values goes as a chain of windows rather than one run. */
+export function chainApplies(chain: ClipChain, values: Record<string, ParamValue>): boolean {
+  if (chain.when && String(values[chain.when.param] ?? "") !== chain.when.is) return false;
+  if (chain.kind === "voice") return revoiceWindows(Number(values[chain.lengthParam]) || 0).length > 1;
+  return isChained(values[chain.lengthParam]);
 }
 
 /**

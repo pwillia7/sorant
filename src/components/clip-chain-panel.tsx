@@ -3,7 +3,7 @@
 import { LoaderCircle, RotateCcw } from "lucide-react";
 import { windowFrames, type ClipChainController } from "@/hooks/use-clip-chain";
 import { withToken } from "@/lib/client";
-import { totalRenderMs } from "@/lib/jobs";
+import { totalRenderMs, type Job } from "@/lib/jobs";
 import { CHAIN_FPS } from "@/lib/workflows/chain";
 import { clock, JoinedVideo, SegmentBadge, videoUrl } from "./long-swap-panel";
 import { ClipPlayer, type ClipItem } from "./ui/clip-player";
@@ -12,9 +12,16 @@ import { Panel, PanelHeader } from "./ui/panel";
 import { Button } from "./ui/button";
 
 /**
- * A long Remix in progress: its parts, how many are done, and the joined
- * video once there is one. See use-clip-chain.ts.
+ * A long Remix, or a long H3 Voice swap, in progress: its parts, how many are
+ * done, and the joined video once there is one. See use-clip-chain.ts.
  */
+
+/** A finished part's saved sound, for a voice chain's parts. */
+function soundUrl(job: Job | undefined): string | undefined {
+  return job?.phase === "done"
+    ? job.outputs.find((file) => (file.type || "output") === "output" && /\.(flac|wav|mp3)$/i.test(file.filename))?.url
+    : undefined;
+}
 
 const icon = { className: "size-3 shrink-0 stroke-2", "aria-hidden": true } as const;
 
@@ -23,6 +30,8 @@ export function ClipChainPanel({ chain }: { chain: ClipChainController }) {
   if (!project) return null;
 
   const total = project.windows.length;
+  const voice = project.kind === "voice";
+  const noun = voice ? "Voice swap" : "Remix";
   const span = (index: number) => {
     const start = project.windows[index].start;
     return [start / CHAIN_FPS, (start + windowFrames(project, index)) / CHAIN_FPS] as const;
@@ -49,7 +58,15 @@ export function ClipChainPanel({ chain }: { chain: ClipChainController }) {
   const stopped = Boolean(project.paused) || failed;
 
   const continuous = Boolean(project.continuous);
-  const hint = joined
+  const hint = voice
+    ? joined
+      ? "Joined. Redo any part with a new seed and it is joined again on its own."
+      : joining
+        ? "Every part is done. Joining their sound…"
+        : stopped && !active
+          ? "Stopped. Resume sends the parts that are not done; the finished ones are kept."
+          : "H3 re-voices the clip a window at a time; parts with no chosen line are left as they are. Each part is queued at once, then their sound is joined, with each seam put in a pause where the parts overlap. Closing this tab does not stop the queue; the join is sent when the page next sees every part done."
+    : joined
     ? continuous
       ? "Joined. Redo a part with a new seed and it and every part after it are remixed again, then joined."
       : "Joined. Redo any part with a new seed and it is joined again on its own."
@@ -64,14 +81,14 @@ export function ClipChainPanel({ chain }: { chain: ClipChainController }) {
   return (
     <Panel padded>
       <PanelHeader
-        title={`Remix · ${clock(project.seconds)} in ${total}${continuous ? " continuous" : ""} parts`}
+        title={`${noun} · ${clock(project.seconds)} in ${total}${continuous ? " continuous" : ""} part${total === 1 ? "" : "s"}`}
         hint={hint}
         action={
           <Button
             variant="quiet"
             size="xs"
             onClick={chain.clear}
-            title="Forget this remix. Its parts and any join stay in the history."
+            title={`Forget this ${voice ? "voice swap" : "remix"}. Its parts and any join stay in the history.`}
           >
             Start over
           </Button>
@@ -128,13 +145,18 @@ export function ClipChainPanel({ chain }: { chain: ClipChainController }) {
       ) : null}
 
       {joined ? (
-        <JoinedVideo url={joined} download="remix.mp4" took={totalRenderMs([...windowJobs, joinJob])} />
+        <JoinedVideo
+          url={joined}
+          download={voice ? "voice-swap.mp4" : "remix.mp4"}
+          took={totalRenderMs([...windowJobs, joinJob])}
+        />
       ) : null}
 
       <ol className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-2">
         {project.windows.map((window, index) => {
           const job = windowJobs[index];
-          const url = videoUrl(job);
+          const url = voice ? undefined : videoUrl(job);
+          const sound = voice ? soundUrl(job) : undefined;
           const [from, to] = span(index);
           return (
             <li
@@ -154,8 +176,16 @@ export function ClipChainPanel({ chain }: { chain: ClipChainController }) {
                   className="aspect-video w-full rounded"
                 />
               ) : null}
+              {sound ? (
+                <audio controls preload="none" src={withToken(sound)} className="h-8 w-full" aria-label={`Part ${index + 1}'s new sound`} />
+              ) : null}
               <div className="flex flex-wrap items-center gap-1">
-                <SegmentBadge state={states[index]} job={job} original={false} running="remixing" />
+                <SegmentBadge
+                  state={states[index]}
+                  job={job}
+                  original={false}
+                  running={voice ? "re-voicing" : "remixing"}
+                />
                 {states[index] === "done" ? <JobRunTime job={job} /> : null}
                 {states[index] === "done" && !joining && !chain.sending ? (
                   <Button
@@ -165,7 +195,9 @@ export function ClipChainPanel({ chain }: { chain: ClipChainController }) {
                     onClick={() => chain.redo(index)}
                     aria-label={`Redo part ${index + 1}`}
                     title={
-                      continuous && index < total - 1
+                      voice
+                        ? `Re-voice part ${index + 1} again with a new seed. The parts are joined again once it is done.`
+                        : continuous && index < total - 1
                         ? `Remix part ${index + 1} again with a new seed, and every part after it, since they carry on from it. The parts are joined again once they are done.`
                         : `Remix part ${index + 1} again with a new seed. The parts are joined again once it is done.`
                     }

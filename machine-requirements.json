@@ -1,5 +1,5 @@
 {
-  "fingerprint": "de3cb55aaa4f7790",
+  "fingerprint": "f9c1544151c29997",
   "comfyui": {
     "min": "0.45.0"
   },
@@ -580,8 +580,7 @@
         "minimax-h3-i2v (turbo)",
         "minimax-h3-image-swap",
         "minimax-h3-swap",
-        "swap-mask-check",
-        "voice-swap (MiniMax H3 as the voice model)"
+        "swap-mask-check"
       ]
     },
     "GetImageSizeAndCount": {
@@ -875,8 +874,7 @@
         "minimax-h3-ref (spectrum)",
         "minimax-h3-ref (style, vhs tape)",
         "minimax-h3-ref (turbo)",
-        "minimax-h3-swap",
-        "voice-swap (MiniMax H3 as the voice model)"
+        "minimax-h3-swap"
       ]
     },
     "ImageToMask": {
@@ -1136,6 +1134,7 @@
         "minimax-h3-swap (Change the voice too)",
         "multi-scene-stitch",
         "music-video-stitch",
+        "voice-join",
         "voice-speakers",
         "voice-swap"
       ]
@@ -1204,6 +1203,7 @@
         "multi-scene-stitch",
         "music-video-stitch",
         "swap-mask-check",
+        "voice-join",
         "voice-swap"
       ]
     },
@@ -1902,6 +1902,7 @@
         "multi-scene-stitch",
         "music-video-stitch",
         "swap-mask-check",
+        "voice-join",
         "voice-swap"
       ]
     },
@@ -2029,6 +2030,34 @@
         "voice-speakers"
       ]
     },
+    "SorantVoiceJoinWindows": {
+      "inputs": [
+        "fade",
+        "original",
+        "seam_fade",
+        "spans",
+        "windows"
+      ],
+      "optional": false,
+      "workflows": [
+        "voice-join"
+      ]
+    },
+    "SorantVoiceLoadWindow": {
+      "inputs": [
+        "fps",
+        "frames",
+        "megapixels",
+        "multiple",
+        "sound",
+        "start",
+        "video"
+      ],
+      "optional": true,
+      "workflows": [
+        "voice-swap (MiniMax H3 as the voice model)"
+      ]
+    },
     "SorantVoiceRemix": {
       "inputs": [
         "background",
@@ -2059,6 +2088,7 @@
       ],
       "optional": false,
       "workflows": [
+        "voice-join",
         "voice-swap"
       ]
     },
@@ -2492,8 +2522,7 @@
         "minimax-h3-ref2v (spectrum)",
         "minimax-h3-ref2v (style, vhs tape)",
         "minimax-h3-ref2v (turbo)",
-        "upscale",
-        "voice-swap (MiniMax H3 as the voice model)"
+        "upscale"
       ]
     },
     "VHS_SelectEveryNthImage": {

@@ -13,6 +13,7 @@ import { multiScene } from "./multi-scene";
 import { musicVideo } from "./music-video";
 import { multiSceneStitch, musicVideoStitch } from "./music-video-stitch";
 import { upscale } from "./upscale";
+import { voiceJoin } from "./voice-join";
 import { voiceSpeakers, voiceSwap } from "./voice-swap";
 import type { WorkflowDef, WorkflowSummary } from "./types";
 
@@ -53,6 +54,8 @@ export const WORKFLOWS: WorkflowDef[] = [
   swapMaskCheck,
   // Not in the picker: the voice planner runs it to find who talks when.
   voiceSpeakers,
+  // Not in the picker: joins a long H3 Voice swap's windows.
+  voiceJoin,
   // Not in the picker either: the planned videos' panel runs them to join scenes.
   musicVideoStitch,
   multiSceneStitch,

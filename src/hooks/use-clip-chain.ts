@@ -2,13 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { JobsController } from "@/hooks/use-jobs";
-import { clipRef } from "@/hooks/use-long-swap";
+import { clipRef, soundRef } from "@/hooks/use-long-swap";
 import { isSilentClip } from "@/lib/audio-track";
 import { api } from "@/lib/client";
 import type { Job, MusicVideoPart, MusicVideoTag } from "@/lib/jobs";
 import type { RunModes } from "@/lib/workflows/modes";
 import { CHAIN_FPS, chainValue, chainWindows, type ChainWindow } from "@/lib/workflows/chain";
 import type { ParamValue, WorkflowSummary } from "@/lib/workflows/types";
+import { parseVoicePlan, VOICE_PLAN_PARAM, voiceSpans } from "@/lib/workflows/voice";
+import { planPauses, revoiceWindows, spansIn, windowRange, windowValue } from "@/lib/workflows/voice-windows";
 
 /**
  * A Remix of a clip longer than one window, as a chain of runs (chain.ts).
@@ -30,9 +32,18 @@ import type { ParamValue, WorkflowSummary } from "@/lib/workflows/types";
  * tail is copied into ComfyUI's input folder — the hand-off Extend makes —
  * and the next window is sent with it. Redoing a window then redoes every
  * window after it, since each was made from the take before.
+ *
+ * A long **Voice swap on H3** is a chain of the same shape (chain kind
+ * "voice"): its windows are voice-windows.ts's, which overlap, only those with
+ * a chosen line in them are sent, each run returns its window's new sound
+ * alone, and the Voice join (voice-join.ts) lays them together under the
+ * clip's untouched picture. It keeps its own project, so a long remix and a
+ * long voice swap can be under way at once.
  */
 
 const STORAGE_KEY = "sorant-clip-chain";
+/** Where a long H3 Voice swap's project is kept. */
+export const VOICE_CHAIN_STORAGE_KEY = "sorant-voice-chain";
 
 type SubmitModes = RunModes & { lowVram?: boolean; localDirector?: string; rewriteModel?: string };
 
@@ -58,6 +69,8 @@ export interface ClipChainProject {
   seeds?: Record<number, number>;
   /** Each window carries on from the take before it. See chain.ts. */
   continuous?: boolean;
+  /** "voice" for a long H3 Voice swap: overlapping windows, each one's sound joined. See chain.ts. */
+  kind?: "remix" | "voice";
 }
 
 export interface ClipChainController {
@@ -77,9 +90,9 @@ export interface ClipChainController {
   clear: () => void;
 }
 
-function readProject(): ClipChainProject | null {
+function readProject(key: string): ClipChainProject | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(key);
     const parsed = raw ? (JSON.parse(raw) as ClipChainProject) : null;
     return parsed && Array.isArray(parsed.windows) ? parsed : null;
   } catch {
@@ -87,10 +100,10 @@ function readProject(): ClipChainProject | null {
   }
 }
 
-function writeProject(project: ClipChainProject | null): void {
+function writeProject(key: string, project: ClipChainProject | null): void {
   try {
-    if (project) localStorage.setItem(STORAGE_KEY, JSON.stringify(project));
-    else localStorage.removeItem(STORAGE_KEY);
+    if (project) localStorage.setItem(key, JSON.stringify(project));
+    else localStorage.removeItem(key);
   } catch {
     // Storage full or disabled: the project lives for this tab only.
   }
@@ -106,8 +119,11 @@ function stateOf(job: Job | undefined): WindowState {
 }
 
 /** How many frames a window delivers, the last one to the end of the clip. */
-export function windowFrames(project: Pick<ClipChainProject, "windows" | "seconds">, index: number): number {
+export function windowFrames(project: Pick<ClipChainProject, "windows" | "seconds" | "kind">, index: number): number {
   const window = project.windows[index];
+  if (project.kind === "voice") {
+    return Math.max(1, Math.min(window.frames, Math.round(project.seconds * CHAIN_FPS) - window.start));
+  }
   if (index < project.windows.length - 1) return window.frames;
   return Math.max(1, Math.round(project.seconds * CHAIN_FPS) - window.start);
 }
@@ -118,15 +134,18 @@ export function useClipChain({
   workflow,
   stitchWorkflow,
   jobs,
+  storageKey = STORAGE_KEY,
 }: {
   workflow: WorkflowSummary | undefined;
+  /** What joins the takes: the multi-scene join, or for a voice chain the Voice join. */
   stitchWorkflow: WorkflowSummary | undefined;
   jobs: JobsController;
+  storageKey?: string;
 }): ClipChainController {
-  const [project, setProject] = useState<ClipChainProject | null>(() => readProject());
+  const [project, setProject] = useState<ClipChainProject | null>(() => readProject(storageKey));
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => writeProject(project), [project]);
+  useEffect(() => writeProject(storageKey, project), [storageKey, project]);
   // The project as it is now, for the send loop: Stop pressed while windows
   // are still being queued ends the loop at the next one.
   const live = useRef(project);
@@ -142,7 +161,7 @@ export function useClipChain({
       scene: index,
       title: current.title,
       scenes: current.windows.length,
-      kind: "remix",
+      kind: current.kind ?? "remix",
     }),
     [],
   );
@@ -183,6 +202,18 @@ export function useClipChain({
   const submitWindow = useCallback(
     (current: ClipChainProject, index: number, tail = "") => {
       if (!workflow || !chain) return Promise.resolve(null);
+      if (current.kind === "voice") {
+        const seedParam = chain.seedParam ?? "seed";
+        return jobs.submit(
+          workflow,
+          {
+            ...current.values,
+            [seedParam]: current.seeds?.[index] ?? current.values[seedParam],
+            [chain.segmentParam]: windowValue(current.windows[index], index + 1, current.windows.length),
+          },
+          { ...current.modes, musicVideo: tagFor(current, "scene", index) },
+        );
+      }
       const lead = current.windows[index].lead ?? 0;
       return jobs.submit(
         workflow,
@@ -282,11 +313,46 @@ export function useClipChain({
         setError("The clip's length is not known yet. Wait for its preview to load, then try again.");
         return;
       }
+      setError(null);
+      pending.current.clear();
+      if (chain.kind === "voice") {
+        const source = String(values[chain.clipParam] ?? "");
+        let chosen: number[][] | null;
+        try {
+          const spans = voiceSpans(values, source);
+          chosen = spans ? (JSON.parse(spans) as number[][]) : null;
+        } catch (refused) {
+          setError(refused instanceof Error ? refused.message : "The voice plan could not be read.");
+          return;
+        }
+        const plan = parseVoicePlan(values[VOICE_PLAN_PARAM]);
+        // Only the windows with a chosen line in them are sent: the rest of
+        // the clip keeps its own sound anyway.
+        const windows = revoiceWindows(seconds, planPauses(plan)).filter(
+          (window) => spansIn(chosen, windowRange(window)).length > 0,
+        );
+        if (windows.length === 0) {
+          setError("Nothing chosen falls inside the clip. Find the voices again.");
+          return;
+        }
+        const seedParam = chain.seedParam ?? "seed";
+        const voiceSeed = Number(values[seedParam]);
+        setProject({
+          id: crypto.randomUUID(),
+          workflowId: workflow.id,
+          values: { ...values, [seedParam]: Number.isInteger(voiceSeed) && voiceSeed >= 0 ? voiceSeed : randomSeed() },
+          modes,
+          windows,
+          seconds,
+          kind: "voice",
+          title: String(values.voice_reference ?? "").replace(/\.[^.]+$/, "") || "New voice",
+          createdAt: Date.now(),
+        });
+        return;
+      }
       const seed = Number(values.seed);
       const prompt = String(values.prompt ?? "").trim();
       const continuous = chain.continuous !== undefined && values[chain.continuous.param] === true;
-      setError(null);
-      pending.current.clear();
       setProject({
         id: crypto.randomUUID(),
         workflowId: workflow.id,
@@ -356,6 +422,34 @@ export function useClipChain({
       return;
     }
     const source = String(project.values[chain.clipParam] ?? "");
+    if (project.kind === "voice") {
+      const windows = windowJobs.map((job, index) => {
+        const file = job ? soundRef(job) : null;
+        return file ? { file, start: project.windows[index].start / CHAIN_FPS } : null;
+      });
+      if (windows.some((window) => window === null)) {
+        setError("Every part needs a finished take before they can be joined.");
+        return;
+      }
+      setError(null);
+      setSending(true);
+      try {
+        const promptId = await jobs.submit(
+          stitchWorkflow,
+          {
+            source_video: source,
+            windows: JSON.stringify(windows),
+            [VOICE_PLAN_PARAM]: project.values[VOICE_PLAN_PARAM] ?? "",
+            prompt: `Voice swap: ${project.title}`,
+          },
+          { derivedFrom: windowJobs[0]?.promptId, musicVideo: tagFor(project, "join") },
+        );
+        if (!promptId) setError("The join was refused. See the message above.");
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
     const sound = chain.keepsClipSound;
     const keepsClip =
       sound !== undefined && String(project.values[sound.param] ?? sound.fallback) === sound.value;

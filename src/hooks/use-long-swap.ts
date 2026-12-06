@@ -372,7 +372,7 @@ export function clipRef(job: Job | undefined): string | null {
 }
 
 /** A finished run's saved sound, as a file a LoadAudio node can read. */
-function soundRef(job: Job): string | null {
+export function soundRef(job: Job): string | null {
   if (job.phase !== "done") return null;
   const saved = job.outputs.find(
     (file) => (file.type || "output") === "output" && /\.(flac|wav|mp3)$/i.test(file.filename),

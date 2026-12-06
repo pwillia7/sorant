@@ -10,6 +10,7 @@ import {
   REVOICE_NODE_IDS,
   revoiceNodes,
 } from "./voice-h3";
+import { parseWindowValue } from "./voice-windows";
 
 /**
  * Voice swap: a clip or a sound file with the speech given another voice.
@@ -31,7 +32,13 @@ const VIDEO_PARAM = "source_video";
 const AUDIO_PARAM = "source_audio";
 export const AUDIO_ONLY_PARAM = "audio_only";
 /** The clip's running time, measured by the browser: how many windows H3 cuts it into. */
-const CLIP_SECONDS_PARAM = "clip_seconds";
+export const CLIP_SECONDS_PARAM = "clip_seconds";
+/**
+ * The window a chained H3 run re-voices, as voice-windows.ts writes it
+ * ("part/parts:start:frames"); empty for a run of the whole clip. Written by
+ * the page (use-clip-chain.ts), never shown.
+ */
+export const VOICE_WINDOW_PARAM = "voice_window";
 
 /**
  * The source half of the graph, both ways in; finalize keeps one. A clip's
@@ -170,6 +177,15 @@ export const voiceSwap: WorkflowDef = {
       targets: [{ node: "h3_schedule", input: "denoise" }],
     },
     {
+      id: VOICE_WINDOW_PARAM,
+      label: "Window",
+      type: "written",
+      default: "",
+      maxLength: 40,
+      targets: [],
+      readBy: "finalize",
+    },
+    {
       id: AUDIO_ONLY_PARAM,
       label: "Sound only",
       type: "written",
@@ -179,6 +195,18 @@ export const voiceSwap: WorkflowDef = {
       readBy: "finalize",
     },
   ],
+  /**
+   * With H3, a clip past one window goes as a chain of runs, one window each,
+   * joined by the Voice join. See voice-windows.ts.
+   */
+  chain: {
+    kind: "voice",
+    when: { param: VOICE_ENGINE_PARAM, is: H3_ENGINE },
+    lengthParam: CLIP_SECONDS_PARAM,
+    segmentParam: VOICE_WINDOW_PARAM,
+    clipParam: VIDEO_PARAM,
+    seedParam: "voice_seed",
+  },
   optionalNodes: REVOICE_NODE_IDS,
   optionalNodesFor: "MiniMax H3 as the voice model",
   clipTarget: {
@@ -194,8 +222,13 @@ export const voiceSwap: WorkflowDef = {
       if (source.kind !== "video") {
         throw new ParamError("H3 regenerates the sound with the picture in view, so it needs a clip. Choose another voice model for a sound file.", VOICE_ENGINE_PARAM);
       }
-      const seconds = Number(values[CLIP_SECONDS_PARAM]) || parseVoicePlan(values[VOICE_PLAN_PARAM])?.duration || 0;
-      if (!(seconds > 0)) {
+      const plan = parseVoicePlan(values[VOICE_PLAN_PARAM]);
+      const seconds = Number(values[CLIP_SECONDS_PARAM]) || plan?.duration || 0;
+      const window = parseWindowValue(values[VOICE_WINDOW_PARAM]);
+      if (String(values[VOICE_WINDOW_PARAM] ?? "") && !window) {
+        throw new ParamError("That window of the clip is not one H3 can make.", VOICE_WINDOW_PARAM);
+      }
+      if (!(seconds > 0) && !window) {
         throw new ParamError("The clip's length isn't known yet. Wait for its preview to load, then try again.", VIDEO_PARAM);
       }
       // H3 reads the reference as the clean-up left it, and starts from the clip's own sound.
@@ -203,14 +236,24 @@ export const voiceSwap: WorkflowDef = {
       const sound = finalizeRevoice(graph, {
         clip: source.file,
         seconds,
+        plan: plan?.source === source.file ? plan : null,
         spans: String(graph.voice_convert.inputs.spans ?? ""),
         seed: graph.voice_convert.inputs.seed,
         strength: Number(graph.h3_schedule.inputs.denoise),
+        window,
       });
       delete graph.voice_convert;
       delete graph.voice_remix;
       graph.soundtrack.inputs.audio = sound;
       graph.save_audio.inputs.audio = sound;
+      if (window) {
+        // A chained window: its new sound alone, for the Voice join.
+        graph.save_audio.inputs.filename_prefix = "audio/voice_window";
+        delete graph.video;
+        delete graph.soundtrack;
+        delete graph.save_video;
+        return;
+      }
     } else {
       removeRevoice(graph);
     }
@@ -261,27 +304,38 @@ export const voiceSwap: WorkflowDef = {
       values: { [VIDEO_PARAM]: "clip.mp4", [VOICE_REFERENCE_PARAM]: "freeman.wav", [VOICE_ENGINE_PARAM]: H3_ENGINE, [CLIP_SECONDS_PARAM]: 13 },
     },
     {
-      name: "H3, a 70 s clip, one speaker chosen in two windows, at strength 0.65",
+      name: "H3, a 70 s clip's third window, one speaker chosen, at strength 0.65",
       values: {
         [VIDEO_PARAM]: "clip.mp4",
         [VOICE_REFERENCE_PARAM]: "freeman.wav",
         [VOICE_ENGINE_PARAM]: H3_ENGINE,
         [H3_STRENGTH_PARAM]: 0.65,
         [CLIP_SECONDS_PARAM]: 70,
+        [VOICE_WINDOW_PARAM]: "2/3:574:311",
         [VOICE_PLAN_PARAM]: JSON.stringify({
           source: "clip.mp4",
           duration: 70,
           segments: [
             { start: 2.8, end: 3.66, speaker: "A", on: true },
-            { start: 43.75, end: 51.84, speaker: "A", on: true },
+            { start: 23.75, end: 31.84, speaker: "A", on: true },
             { start: 52, end: 53, speaker: "B", on: false },
           ],
         }),
       },
     },
     {
-      name: "H3, the sound only, for a long swap's join",
-      values: { [VIDEO_PARAM]: "clip.mp4", [VOICE_REFERENCE_PARAM]: "freeman.wav", [VOICE_ENGINE_PARAM]: H3_ENGINE, [CLIP_SECONDS_PARAM]: 31, [AUDIO_ONLY_PARAM]: "1" },
+      name: "H3, a 12.5 s clip, the last frames padded",
+      values: { [VIDEO_PARAM]: "clip.mp4", [VOICE_REFERENCE_PARAM]: "freeman.wav", [VOICE_ENGINE_PARAM]: H3_ENGINE, [CLIP_SECONDS_PARAM]: 12.5 },
+    },
+    {
+      name: "H3, a 31 s clip sent whole",
+      values: { [VIDEO_PARAM]: "clip.mp4", [VOICE_REFERENCE_PARAM]: "freeman.wav", [VOICE_ENGINE_PARAM]: H3_ENGINE, [CLIP_SECONDS_PARAM]: 31 },
+      rejects: "in parts",
+    },
+    {
+      name: "H3, a window that is not on the grid",
+      values: { [VIDEO_PARAM]: "clip.mp4", [VOICE_REFERENCE_PARAM]: "freeman.wav", [VOICE_ENGINE_PARAM]: H3_ENGINE, [VOICE_WINDOW_PARAM]: "1/2:0:300" },
+      rejects: "not one H3 can make",
     },
     {
       name: "H3 on a sound file",
