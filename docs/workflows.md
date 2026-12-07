@@ -580,6 +580,15 @@ the schedule. How far is the *Strength* control (`BasicScheduler`'s denoise),
   within 0.6 dB of the clip's, and no more of the old voice in the result
   than before. It costs the separations: about 80 s for that clip's join, and
   12 s a part preview.
+- **The voice rebuilt.** Once H3's voice is separated, it is rebuilt at studio
+  quality inside the lines (`polish: repair`, ClearerVoice then Sidon, the same
+  clean-up Seed-VC's lines get), which takes out H3's warble and fizz. On the
+  122 s clip it took listener-quality scores (UTMOS) from 2.61 to 3.26, at a
+  small cost in likeness (0.47 to 0.41 against the target voice); the words
+  came out the same. Tested against light denoising and Resemble Enhance,
+  which scored lower. It does nothing for a line H3 got wrong, which is where
+  most of the garble on short lines is. It adds about 12 s to that join and
+  14 s to a part preview.
 - About 75 s a window on a 3090, plus the transcription and the model loads:
   a 70 s clip with lines in all six windows took 13.5 min.
 - Clips only: there is no picture in a sound file.

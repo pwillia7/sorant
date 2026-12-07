@@ -1,5 +1,5 @@
 {
-  "fingerprint": "810fd151c1de3ee2",
+  "fingerprint": "1a6a106ac2c93da6",
   "comfyui": {
     "min": "0.45.0"
   },
@@ -2037,6 +2037,7 @@
         "keep_background",
         "match_loudness",
         "original",
+        "polish",
         "seam_fade",
         "spans",
         "windows"
@@ -2103,6 +2104,7 @@
         "new",
         "offset",
         "original",
+        "polish",
         "spans"
       ],
       "optional": true,
