@@ -259,8 +259,9 @@ function windowNodes(
       class_type: "SorantVoiceSplice",
       // H3's sound comes back louder than it went in (1.6–2.9 times on a 122 s
       // clip, peaking at full scale), so it is brought to the clip's loudness
-      // where it replaces it.
-      inputs: { original: previous, new: [id("decode"), 0], offset: at, spans, fade: 0.04, match_loudness: true },
+      // where it replaces it; and only its voice is kept, over the clip's own
+      // background, which H3 redraws much quieter (see voice-join.ts).
+      inputs: { original: previous, new: [id("decode"), 0], offset: at, spans, fade: 0.04, match_loudness: true, keep_background: true },
       _meta: { title: "Splice Sound (the window's lines)" },
     },
   };

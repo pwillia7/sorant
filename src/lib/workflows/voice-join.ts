@@ -34,8 +34,11 @@ const graph: ComfyGraph = {
   join: {
     class_type: "SorantVoiceJoinWindows",
     // Each window brought to the clip's loudness where it replaces it: H3's
-    // sound comes back louder than it went in.
-    inputs: { original: ["sound", 0], windows: "[]", spans: "", fade: 0.04, seam_fade: 0.1, match_loudness: true },
+    // sound comes back louder than it went in. And only H3's voice is kept,
+    // over the clip's own background: H3 redraws everything in its window,
+    // and on a 122 s clip left the background under the lines about 18 dB
+    // quieter than the clip's, so it dropped out at every line.
+    inputs: { original: ["sound", 0], windows: "[]", spans: "", fade: 0.04, seam_fade: 0.1, match_loudness: true, keep_background: true },
     _meta: { title: "Join Windows (the new sound, over the clip's)" },
   },
   soundtrack: {
@@ -60,7 +63,8 @@ export const voiceJoin: WorkflowDef = {
   id: VOICE_JOIN_ID,
   name: "Voice swap",
   description: "Joins a long clip's re-voiced windows and puts the sound on the clip.",
-  estimatedSeconds: 20,
+  // Separating the clip and every window: about 80 s on a 122 s clip.
+  estimatedSeconds: 80,
   hasAudio: true,
   tool: true,
   graph,

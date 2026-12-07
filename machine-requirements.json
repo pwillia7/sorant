@@ -1,5 +1,5 @@
 {
-  "fingerprint": "b2c5d74d955e0a95",
+  "fingerprint": "810fd151c1de3ee2",
   "comfyui": {
     "min": "0.45.0"
   },
@@ -2034,6 +2034,7 @@
     "SorantVoiceJoinWindows": {
       "inputs": [
         "fade",
+        "keep_background",
         "match_loudness",
         "original",
         "seam_fade",
@@ -2097,6 +2098,7 @@
     "SorantVoiceSplice": {
       "inputs": [
         "fade",
+        "keep_background",
         "match_loudness",
         "new",
         "offset",

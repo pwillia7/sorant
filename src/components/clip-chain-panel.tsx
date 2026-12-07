@@ -76,7 +76,7 @@ export function ClipChainPanel({ chain }: { chain: ClipChainController }) {
         ? "Every part is done. Joining their sound…"
         : stopped && !active
           ? "Stopped. Resume sends the parts that are not done; the finished ones are kept."
-          : "H3 re-voices the clip a window at a time, redrawing all of a window's sound; the join keeps only your chosen lines and the clip's own sound everywhere else. Parts with no chosen line are not run. Closing this tab does not stop the queue; the join is sent when the page next sees every part done."
+          : "H3 re-voices the clip a window at a time, redrawing all of a window's sound; the join keeps only your chosen lines, in H3's new voice over the clip's own background, and the clip's own sound everywhere else. Parts with no chosen line are not run. Closing this tab does not stop the queue; the join is sent when the page next sees every part done."
     : joined
     ? continuous
       ? "Joined. Redo a part with a new seed and it and every part after it are remixed again, then joined."

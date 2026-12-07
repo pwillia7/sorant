@@ -570,6 +570,16 @@ the schedule. How far is the *Strength* control (`BasicScheduler`'s denoise),
   full scale. Splice Sound and Join Windows (`match_loudness`) bring each
   window to the clip's loudness inside the chosen lines it replaces (or the
   whole window, when they cover under half a second of it), within 12 dB.
+- **The clip's own background.** H3 redraws everything in its window, and
+  under the lines it drew the background about 18 dB quieter than the clip's
+  (−59.9 against −41.6 dB on the 122 s clip), so room tone and music dropped
+  out at every line: the background stepped 9.9 dB on average at a line's
+  edges, against 4.6 dB in the clip itself. Splice Sound and Join Windows
+  (`keep_background`) separate the clip and each window, and lay only H3's
+  voice over the clip's own background: 6.1 dB at the edges, the background
+  within 0.6 dB of the clip's, and no more of the old voice in the result
+  than before. It costs the separations: about 80 s for that clip's join, and
+  12 s a part preview.
 - About 75 s a window on a 3090, plus the transcription and the model loads:
   a 70 s clip with lines in all six windows took 13.5 min.
 - Clips only: there is no picture in a sound file.
