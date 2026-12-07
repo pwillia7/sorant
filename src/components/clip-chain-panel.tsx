@@ -62,6 +62,12 @@ export function ClipChainPanel({ chain }: { chain: ClipChainController }) {
   const joinFailed = joinJob !== undefined && ["error", "cancelled", "unknown"].includes(joinJob.phase);
   const stopped = Boolean(project.paused) || failed;
 
+  const sounds = voice ? windowJobs.map(partSound).filter((sound) => sound !== undefined) : [];
+  const voiceNote = !sounds.length
+    ? undefined
+    : sounds.some((sound) => sound.raw)
+      ? "Each part plays as it will be joined: your chosen lines in the new voice, everything else as it was. Parts marked Raw take were made before that and play H3's own take, which redraws every sound in the window; the join still keeps only your chosen lines."
+      : "Each part plays as it will be joined: your chosen lines in the new voice, everything else as it was.";
   const continuous = Boolean(project.continuous);
   const hint = voice
     ? joined
@@ -70,7 +76,7 @@ export function ClipChainPanel({ chain }: { chain: ClipChainController }) {
         ? "Every part is done. Joining their sound…"
         : stopped && !active
           ? "Stopped. Resume sends the parts that are not done; the finished ones are kept."
-          : "H3 re-voices the clip a window at a time, redrawing all of a window's sound; the join keeps only your chosen lines and the clip's own sound everywhere else. Parts with no chosen line are not run. Each part's player plays it as it will be joined. Closing this tab does not stop the queue; the join is sent when the page next sees every part done."
+          : "H3 re-voices the clip a window at a time, redrawing all of a window's sound; the join keeps only your chosen lines and the clip's own sound everywhere else. Parts with no chosen line are not run. Closing this tab does not stop the queue; the join is sent when the page next sees every part done."
     : joined
     ? continuous
       ? "Joined. Redo a part with a new seed and it and every part after it are remixed again, then joined."
@@ -157,6 +163,8 @@ export function ClipChainPanel({ chain }: { chain: ClipChainController }) {
         />
       ) : null}
 
+      {voiceNote ? <p className="mb-2 text-[12px] leading-snug text-fg-muted">{voiceNote}</p> : null}
+
       <ol className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-2">
         {project.windows.map((window, index) => {
           const job = windowJobs[index];
@@ -190,11 +198,7 @@ export function ClipChainPanel({ chain }: { chain: ClipChainController }) {
                     className="h-8 w-full"
                     aria-label={sound.raw ? `Part ${index + 1}, H3's raw take` : `Part ${index + 1}, as it will be joined`}
                   />
-                  <p className={`text-[11px] leading-snug ${sound.raw ? "text-warning" : "text-fg-subtle"}`}>
-                    {sound.raw
-                      ? "Raw take: H3 redraws every sound in the window. Only your chosen lines are kept in the joined video."
-                      : "Your chosen lines in the new voice; everything else as it was."}
-                  </p>
+                  {sound.raw ? <p className="text-[11px] leading-snug text-warning">Raw take</p> : null}
                 </>
               ) : null}
               <div className="flex flex-wrap items-center gap-1">

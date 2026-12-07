@@ -36,7 +36,70 @@ const MANUAL = "+";
 
 const colorOf = (speaker: string, order: string[]) =>
   speaker === MANUAL ? "var(--color-fg-muted)" : COLORS[Math.max(0, order.indexOf(speaker)) % COLORS.length];
-const fmt = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
+const fmt = (t: number) => {
+  const tenths = Math.round(t * 10);
+  return `${Math.floor(tenths / 600)}:${((tenths % 600) / 10).toFixed(1).padStart(4, "0")}`;
+};
+
+/** A time as typed: "1:23.4", "1:23", or plain seconds ("83.4"). */
+function parseClock(text: string): number | null {
+  const match = /^\s*(?:(\d+):)?(\d+(?:\.\d*)?|\.\d+)\s*$/.exec(text);
+  if (!match) return null;
+  const seconds = Number(match[2]);
+  if (match[1] !== undefined && seconds >= 60) return null;
+  return Number(match[1] ?? 0) * 60 + seconds;
+}
+
+/**
+ * One end of a stretch, editable as m:ss.s: typed and kept on Enter or on
+ * leaving the field, or nudged a tenth of a second with the arrow keys (a
+ * whole second with Shift). A time it cannot read, or one `accept` refuses,
+ * puts back what was there.
+ */
+function TimeField({
+  value,
+  label,
+  disabled,
+  accept,
+}: {
+  value: number;
+  label: string;
+  disabled?: boolean;
+  accept: (next: number) => boolean;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    if (draft === null) return;
+    const next = parseClock(draft);
+    if (next !== null && Math.abs(next - value) > 0.001) accept(Math.round(next * 100) / 100);
+    setDraft(null);
+  };
+  return (
+    <input
+      value={draft ?? fmt(value)}
+      disabled={disabled}
+      inputMode="decimal"
+      aria-label={label}
+      title="Type m:ss.s, or nudge with the arrow keys (Shift for a whole second)"
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          commit();
+        } else if (event.key === "Escape") {
+          setDraft(null);
+        } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+          event.preventDefault();
+          const step = (event.shiftKey ? 1 : 0.1) * (event.key === "ArrowUp" ? 1 : -1);
+          const base = draft === null ? value : (parseClock(draft) ?? value);
+          if (accept(Math.round((base + step) * 100) / 100)) setDraft(null);
+        }
+      }}
+      className="h-6 w-[4.5rem] rounded-sm border border-border-default bg-raised px-1.5 tabular-nums text-fg"
+    />
+  );
+}
 
 interface Found {
   duration: number;
@@ -196,9 +259,9 @@ export function VoicePlanner({
 
   const addStretch = () => {
     if (!plan) return;
-    const start = Number(addStart);
-    const end = Number(addEnd);
-    if (!(end > start) || start < 0 || end > plan.duration + 0.05) {
+    const start = parseClock(addStart);
+    const end = parseClock(addEnd);
+    if (start === null || end === null || !(end > start) || end > plan.duration + 0.05) {
       setError(`A stretch runs from a start to a later end, within 0:00–${fmt(plan.duration)}.`);
       return;
     }
@@ -206,6 +269,21 @@ export function VoicePlanner({
     update([...plan.segments, { start, end, speaker: MANUAL, on: true }].sort((a, b) => a.start - b.start));
     setAddStart("");
     setAddEnd("");
+  };
+
+  // Trimming a stretch: one end moved, kept only while the stretch still runs forward within the clip.
+  const retime = (index: number, edge: "start" | "end", time: number) => {
+    if (!plan) return false;
+    const s = plan.segments[index];
+    const start = edge === "start" ? time : s.start;
+    const end = edge === "end" ? time : s.end;
+    if (start < 0 || end > plan.duration + 0.05 || end - start < 0.1) {
+      setError(`A stretch runs from a start to a later end, within 0:00–${fmt(plan.duration)}.`);
+      return false;
+    }
+    setError(null);
+    update(plan.segments.map((t, j) => (j === index ? { ...t, start, end: Math.min(end, plan.duration) } : t)));
+    return true;
   };
 
   return (
@@ -357,10 +435,11 @@ export function VoicePlanner({
           </p>
 
           <details className="text-[12px]">
-            <summary className="cursor-pointer text-fg-muted">Every stretch, to fix one by hand</summary>
+            <summary className="cursor-pointer text-fg-muted">Every stretch, to trim or fix one by hand</summary>
             <ul className="mt-2 flex flex-col gap-1">
               {plan.segments.map((s, i) => (
-                <li key={`${s.start}-${i}`} className="flex items-center gap-2">
+                // Keyed by place, not time, so a field being trimmed is not remade under the cursor.
+                <li key={i} className="flex items-center gap-2">
                   <input
                     type="checkbox"
                     checked={s.on}
@@ -370,8 +449,20 @@ export function VoicePlanner({
                     className="size-3.5 accent-[var(--color-accent)]"
                   />
                   <span className="size-2.5 shrink-0 rounded-full" style={{ background: colorOf(s.speaker, order) }} aria-hidden />
-                  <span className="w-28 tabular-nums text-fg">
-                    {fmt(s.start)}–{fmt(s.end)}
+                  <span className="flex items-center gap-1 text-fg-subtle">
+                    <TimeField
+                      value={s.start}
+                      label={`Start of the stretch at ${fmt(s.start)}`}
+                      disabled={disabled}
+                      accept={(time) => retime(i, "start", time)}
+                    />
+                    –
+                    <TimeField
+                      value={s.end}
+                      label={`End of the stretch at ${fmt(s.start)}`}
+                      disabled={disabled}
+                      accept={(time) => retime(i, "end", time)}
+                    />
                   </span>
                   <select
                     value={s.speaker}
@@ -403,22 +494,22 @@ export function VoicePlanner({
               ))}
             </ul>
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              <span className="text-fg-muted">Add a stretch it missed, in seconds:</span>
+              <span className="text-fg-muted">Add a stretch it missed:</span>
               <input
                 value={addStart}
                 onChange={(event) => setAddStart(event.target.value)}
                 inputMode="decimal"
-                placeholder="from"
-                className="h-6 w-16 rounded-sm border border-border-default bg-raised px-1.5 text-fg"
-                aria-label="From, in seconds"
+                placeholder="from 0:00.0"
+                className="h-6 w-24 rounded-sm border border-border-default bg-raised px-1.5 text-fg"
+                aria-label="From, as m:ss.s"
               />
               <input
                 value={addEnd}
                 onChange={(event) => setAddEnd(event.target.value)}
                 inputMode="decimal"
-                placeholder="to"
-                className="h-6 w-16 rounded-sm border border-border-default bg-raised px-1.5 text-fg"
-                aria-label="To, in seconds"
+                placeholder="to 0:00.0"
+                className="h-6 w-24 rounded-sm border border-border-default bg-raised px-1.5 text-fg"
+                aria-label="To, as m:ss.s"
               />
               <Button variant="quiet" size="xs" onClick={addStretch} disabled={disabled || !addStart || !addEnd}>
                 <Plus className="size-3" aria-hidden />
