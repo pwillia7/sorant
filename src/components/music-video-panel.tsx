@@ -31,6 +31,7 @@ import {
   sceneHasReferences,
   videoReferences,
   videoVoices,
+  voicesOf,
   type DirectorAsk,
   type SceneReference,
   type SceneVoice,
@@ -994,7 +995,9 @@ function SceneVoices({
   if (!project || !scene) return null;
   const own = scene.voices;
   const shared = videoVoices(project);
-  const voices = own ?? shared;
+  // What the scene renders with: the video's are cut to those whose speaker
+  // has a line here. See voicesOf.
+  const voices = voicesOf(project, scene);
   const set = (update: (current: SceneVoice[]) => SceneVoice[]) =>
     video.editVoices(index, (current) => update(current ?? []).filter((voice) => voice.audio));
   const slots = own ? Math.min(own.length + 1, SCENE_VOICES) : 0;
@@ -1075,9 +1078,11 @@ function SceneVoices({
           </>
         ) : (
           <p className="text-[12px] leading-snug text-fg-subtle">
-            {shared.length > 0
-              ? `Speaks with the video's ${shared.length === 1 ? "voice" : "two voices"}${shared.some((voice) => voice.owner) ? ` (${shared.map((voice) => voice.owner).filter(Boolean).join(", ")})` : ""}.`
-              : "The video has no voices, so anyone who speaks here gets a voice from the words alone."}
+            {shared.length === 0
+              ? "The video has no voices, so anyone who speaks here gets a voice from the words alone."
+              : voices.length === 0
+                ? `Uses none of the video's voices: ${shared.length === 1 ? "its speaker has" : "their speakers have"} no line here, and a recording handed to a scene goes to whoever speaks.`
+                : `Speaks with ${voices.length === shared.length ? `the video's ${shared.length === 1 ? "voice" : "two voices"}` : "one of the video's voices"}${voices.some((voice) => voice.owner) ? ` (${voices.map((voice) => voice.owner).filter(Boolean).join(", ")})` : ""}${voices.length < shared.length ? " — the other's speaker has no line here" : ""}.`}
           </p>
         )}
         {voices.length === 2 ? (

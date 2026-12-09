@@ -4,6 +4,7 @@ import {
   referencesIn,
   referenceValues,
 } from "@/lib/workflows/minimax-common";
+import { MAX_SCRIPT_LINES, parseScript } from "@/lib/workflows/script-lines";
 import type { ParamValue } from "@/lib/workflows/types";
 import {
   clock,
@@ -349,9 +350,48 @@ export function videoVoices(project: MusicVideoProject): SceneVoice[] {
   return voices;
 }
 
-/** A scene's voices: its own, or the video's. */
-export const voicesOf = (project: MusicVideoProject, scene: ProjectScene): SceneVoice[] =>
-  scene.voices ?? videoVoices(project);
+/** Who has a line in a scene, by the names its lines use, "(off-screen)" taken off. */
+export function sceneSpeakers(lines: string | undefined): string[] {
+  return parseScript(lines ?? "")
+    .map((line) => line.speaker?.replace(/\(\s*off[\s-]*screen\s*\)/i, "").trim())
+    .filter((speaker): speaker is string => Boolean(speaker));
+}
+
+/**
+ * Whether a voice is the one a speaker's lines are written for: either name
+ * inside the other, as whole words — "Mara" for "Mara Jones", "the fisherman"
+ * for "the old fisherman" — so "Al" is never "Alice".
+ */
+function voiceIsFor(voice: SceneVoice, speaker: string): boolean {
+  const words = (text: string) =>
+    ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").replace(/^\s*(the|a|an)\s+/, "").trim()} `;
+  const owner = words(voice.owner);
+  const name = words(speaker);
+  if (owner.trim() === "" || name.trim() === "") return false;
+  return owner.includes(name) || name.includes(owner);
+}
+
+/**
+ * A scene's voices: its own where it has them, otherwise those of the video's
+ * whose speaker has a line in it.
+ *
+ * Not every one of the video's. H3 gives a lone voice recording to whoever
+ * speaks, so a scene of the landlord talking, handed Mara's voice because
+ * Mara speaks elsewhere in the video, comes back with the landlord in Mara's
+ * voice — and a scene nobody speaks in reads the recording as speech to carry
+ * on. A voice nobody has named stays wherever there are lines, since there is
+ * no telling whose they are.
+ */
+export function voicesOf(project: MusicVideoProject, scene: ProjectScene): SceneVoice[] {
+  if (scene.voices) return scene.voices;
+  const speakers = sceneSpeakers(scene.lines);
+  if (!scene.lines?.trim()) return [];
+  // Lines with no names on them: no telling whose, so every voice stays.
+  if (speakers.length === 0) return videoVoices(project);
+  return videoVoices(project).filter(
+    (voice) => !voice.owner || speakers.some((speaker) => voiceIsFor(voice, speaker)),
+  );
+}
 
 /**
  * Which voice's speaker has the scene's first line. Reference to Video gives
@@ -363,14 +403,9 @@ export const voicesOf = (project: MusicVideoProject, scene: ProjectScene): Scene
 export function openerOf(scene: ProjectScene, voices: SceneVoice[]): VoiceOpener {
   if (scene.opener) return scene.opener;
   if (voices.length < 2) return "first";
-  const speaker = (scene.lines ?? "").split("\n").find((line) => line.includes(":"))?.split(":")[0];
-  const name = speaker?.trim().toLowerCase();
+  const name = sceneSpeakers(scene.lines)[0];
   if (!name) return "first";
-  const owns = (voice: SceneVoice) => {
-    const owner = voice.owner.toLowerCase();
-    return owner !== "" && (owner.includes(name) || name.includes(owner));
-  };
-  return owns(voices[1]) && !owns(voices[0]) ? "second" : "first";
+  return voiceIsFor(voices[1], name) && !voiceIsFor(voices[0], name) ? "second" : "first";
 }
 
 /**
@@ -751,6 +786,7 @@ export function sceneValues(
       ...values,
       ...own,
       ...voiceValues(voices, openerOf(scene, voices)),
+      [SCRIPT_ID]: sceneScript(scene.lines),
       // Its own length, made whole: the join keeps every frame of it.
       duration: renderSeconds(scene),
       // Without lines the scene's director is free to write some, and a
@@ -824,6 +860,31 @@ export function withoutMissingPictures(shot: string, pictures: number): string {
     .replace(/(^|[.!?]\s+)?(?:<\s*)?\bpicture\s+(\d+)(?:\s*>)?/gi, (all, start: string | undefined, n: string) =>
       missing(n) ? `${start ?? ""}${start !== undefined ? "Someone" : "someone"}` : all,
     );
+}
+
+/** Reference to Video's Lines box. */
+const SCRIPT_ID = "script_lines";
+/** The Lines box's own limit. Over it the scene's lines stay in the shot alone. */
+const SCRIPT_LIMIT = 1200;
+
+/**
+ * A scene's lines as Reference to Video's Lines box, so the words H3 speaks
+ * are the outline's, exactly.
+ *
+ * Without it they reach the model only as quotes inside the shot, after the
+ * writer and then the scene's own director have each rewritten the shot
+ * around them — and the local director, given a long line, cut it in half
+ * across two speech tags and dropped words, which came back as gibberish at
+ * the join (see script-lines.ts). Through the box the director writes a
+ * placeholder and the graph puts the words in.
+ *
+ * Empty — the box unused — when the lines would not fit it whole: a line the
+ * box cannot hold would be a line the director is told nobody says.
+ */
+export function sceneScript(lines: string | undefined): string {
+  const text = (lines ?? "").trim();
+  if (!text || text.length > SCRIPT_LIMIT) return "";
+  return parseScript(text).length <= MAX_SCRIPT_LINES ? text : "";
 }
 
 /** A scene's voices as Reference to Video's controls, emptying a slot it leaves free. */

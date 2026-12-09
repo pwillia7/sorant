@@ -187,9 +187,13 @@ function voicesBlock(values: Record<string, ParamValue>): string {
     .map(([, owner]) => String(values[owner] ?? "").trim())
     .filter(Boolean);
   if (owners.length === 0) return "";
+  // The video model hands a recording to whoever speaks first in a scene: a
+  // scene opened by someone with no recording comes back with them in the
+  // recorded voice. Leading with the recorded speaker is what held them
+  // apart in the 2026-09-29 tests.
   return `THE VOICES
 
-There are recordings of how ${owners.length > 1 ? "these people sound" : "this person sounds"}: ${owners.join("; ")}. Give them lines under those same names, so each line is spoken in the right voice. In a scene where two of them speak, say in "happens" which of them speaks first.`;
+There are recordings of how ${owners.length > 1 ? "these people sound" : "this person sounds"}: ${owners.join("; ")}. Give them lines under those same names, so each line is spoken in the right voice. A scene is given a recording only when its speaker has a line in it, and the video model gives that recording to whoever speaks first — so in any scene where ${owners.length > 1 ? "one of them speaks" : "they speak"}, ${owners.length > 1 ? "one of them" : "they"} ${owners.length > 1 ? "has" : "have"} the scene's first line, before anyone without a recording. In a scene where two of them speak, say in "happens" which of them speaks first.`;
 }
 
 /** The writer's instruction for one scene of a multi-scene outline. */
@@ -273,7 +277,7 @@ function voiceParams(slot: 1 | 2): ParamDef[] {
       compact: true,
       help:
         slot === 1
-          ? "Optional. A recording of how someone in the video sounds, so they sound the same in every scene. 4–6 seconds of it are used — one person, talking steadily, no music or other voices."
+          ? "Optional. A recording of how someone in the video sounds, so they sound the same in every scene. A scene where they have no line renders without it, so nobody else takes their voice. 4–6 seconds of it are used — one person, talking steadily, no music or other voices."
           : "Optional. A voice for a second person. With two, each scene gives the first line to whoever the lines say speaks first.",
       group: "Voices",
       noun: "voice recording",
