@@ -4,7 +4,7 @@ import {
   referencesIn,
   referenceValues,
 } from "@/lib/workflows/minimax-common";
-import { MAX_SCRIPT_LINES, parseScript } from "@/lib/workflows/script-lines";
+import { MAX_SCRIPT_LINES, parseScript, scriptToken } from "@/lib/workflows/script-lines";
 import type { ParamValue } from "@/lib/workflows/types";
 import {
   clock,
@@ -760,7 +760,10 @@ export function sceneValues(
     : "";
   const own = scene.references ? referenceValues(scene.references, MUSIC_VIDEO_PICTURES) : {};
   const pictures = leadingReferences({ ...values, ...own }, MUSIC_VIDEO_PICTURES);
-  const shot = `${withoutMissingPictures(scene.shot ?? "", pictures)}${lookNote}`;
+  // A story's lines go through the Lines box, and the shot points at them
+  // rather than quoting them. See withLineTokens.
+  const script = project.kind === "story" ? sceneScript(scene.lines) : "";
+  const shot = `${withLineTokens(withoutMissingPictures(scene.shot ?? "", pictures), script)}${lookNote}`;
   const background = (noun: string, note = "") => {
     if (!idea) return `${shot}${note ? `\n\n(${note.trim()})` : ""}`;
     const framed = (about: string) =>
@@ -786,7 +789,7 @@ export function sceneValues(
       ...values,
       ...own,
       ...voiceValues(voices, openerOf(scene, voices)),
-      [SCRIPT_ID]: sceneScript(scene.lines),
+      [SCRIPT_ID]: script,
       // Its own length, made whole: the join keeps every frame of it.
       duration: renderSeconds(scene),
       // Without lines the scene's director is free to write some, and a
@@ -878,13 +881,78 @@ const SCRIPT_LIMIT = 1200;
  * the join (see script-lines.ts). Through the box the director writes a
  * placeholder and the graph puts the words in.
  *
+ * One row a sentence, under the turn's speaker. A row is one placeholder and
+ * so one speech tag, and two sentences in one tag is where H3 runs them
+ * together: "This risotto is completely bland! It's like eating wallpaper
+ * paste!", one turn from the planner, came back slurred (2026-12-09). Without
+ * the box the director could split it; with it, only the rows can.
+ *
  * Empty — the box unused — when the lines would not fit it whole: a line the
  * box cannot hold would be a line the director is told nobody says.
  */
 export function sceneScript(lines: string | undefined): string {
   const text = (lines ?? "").trim();
-  if (!text || text.length > SCRIPT_LIMIT) return "";
-  return parseScript(text).length <= MAX_SCRIPT_LINES ? text : "";
+  if (!text) return "";
+  const rows = parseScript(text).flatMap((line) =>
+    sentences(line.words).map((words) => (line.speaker ? `${line.speaker}: ${words}` : words)),
+  );
+  // Too many sentences to split: the turns whole, as the planner wrote them.
+  const script = (rows.length <= MAX_SCRIPT_LINES ? rows : parseScript(text).map((line) =>
+    line.speaker ? `${line.speaker}: ${line.words}` : line.words,
+  )).join("\n");
+  if (script.length > SCRIPT_LIMIT) return "";
+  return parseScript(script).length <= MAX_SCRIPT_LINES ? script : "";
+}
+
+/**
+ * A shot with each line the Lines box carries swapped for its placeholder.
+ *
+ * The writer quotes every line in the shot, word for word, and given the
+ * words there a director copies them rather than writing the placeholder:
+ * the local 27B did on 2026-11-23, and the gateway's Grok did on 2026-12-09,
+ * writing a two-sentence turn into one speech tag after the box had split it
+ * in two — the slur the split was for. With only placeholders in the shot,
+ * the words are nowhere but the script's own list. A line the writer
+ * reworded is not found and stays as written.
+ */
+export function withLineTokens(shot: string, script: string): string {
+  if (!script) return shot;
+  const flexible = (words: string) =>
+    words
+      .replace(/[.!?…,;:]+$/u, "")
+      .split(/\s+/)
+      .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/['’]/g, "['’]"))
+      .join("\\s+");
+  let out = shot;
+  parseScript(script).forEach((line, index) => {
+    // Only where a quote opens, or the line before it ended: a short line
+    // like "No." is a word somewhere else in the shot too.
+    const pattern = new RegExp(`(?<=["“‘]\\s*|\\}\\}\\s+)${flexible(line.words)}[.!?…,;:]*`, "iu");
+    out = out.replace(pattern, scriptToken(index + 1));
+  });
+  // Two sentences that sat in one quote are two lines: said one after the
+  // other, never run together in one tag.
+  return out.replace(/(\{\{LINE_\d+\}\})\s+(?=\{\{LINE_)/g, '$1", then "');
+}
+
+/**
+ * A turn cut at its sentence ends: after . ! ? or … (and any closing quote)
+ * where a capital, digit or quote starts the next. "Mr. Smith" stays whole,
+ * since the director-side rule is that a short fragment is worse than a join.
+ */
+function sentences(words: string): string[] {
+  const parts = words
+    .split(/(?<=[.!?…]["”’']?)\s+(?=["“‘']?[\p{Lu}\p{N}])/u)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  // A piece too short to be a sentence of its own ("Mr.", "Dr.") goes back on.
+  const merged: string[] = [];
+  for (const part of parts) {
+    const last = merged.at(-1);
+    if (last && /\b(?:mr|mrs|ms|dr|st|jr|sr|prof|mt)\.$/i.test(last)) merged[merged.length - 1] = `${last} ${part}`;
+    else merged.push(part);
+  }
+  return merged;
 }
 
 /** A scene's voices as Reference to Video's controls, emptying a slot it leaves free. */
