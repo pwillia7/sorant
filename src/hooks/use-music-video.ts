@@ -189,6 +189,20 @@ export interface MusicVideoController {
   canReshapeAt: (index: number) => boolean;
   /** Queue every scene that has no job, or whose job failed. */
   renderAll: () => Promise<void>;
+  /**
+   * Stop the render: take every scene still queued or rendering off the
+   * machine, and keep the ones waiting on the scene before them from being
+   * sent. Finished scenes keep their takes; Render picks up where it stopped.
+   */
+  stopAll: () => Promise<void>;
+  /**
+   * Stop one scene: off the machine if it is queued or rendering, and no
+   * longer waiting to be sent. The scenes that carry on from it stop too,
+   * since they cannot start without it.
+   */
+  cancelScene: (index: number) => Promise<void>;
+  /** Whether any scene is queued, rendering or waiting to be sent. */
+  rendering: boolean;
   /** The finished video, once the stitch has run. */
   final: Job | undefined;
   /** The upscaled version, once every scene has been upscaled and rejoined. */
@@ -1284,6 +1298,9 @@ export function useMusicVideo({
     });
   }, [project, sceneWorkflow, jobFor, submitScene]);
 
+  /** Bumped by a stop, so a render still sending scenes sends no more. */
+  const sending = useRef(0);
+
   const renderAll = useCallback(async () => {
     if (!project) return;
     setError(null);
@@ -1297,9 +1314,12 @@ export function useMusicVideo({
     // back whole, undid whatever was changed in the meantime — a picture set
     // to Style only while the earlier scenes went out was lost both ways.
     const { id } = project;
+    const run = ++sending.current;
     for (let index = 0; index < project.scenes.length; index += 1) {
       const current = latest.current;
       if (current?.id !== id) break;
+      // Stopped while the scenes were still going out.
+      if (sending.current !== run) break;
       const scene = current.scenes[index];
       if (!scene) break;
       const job = jobFor(scene);
@@ -1340,6 +1360,71 @@ export function useMusicVideo({
       setProject(recorded);
     }
   }, [project, jobFor, submitScene]);
+
+  /** Scene indexes to stop: those given, and every scene carrying on from one of them. */
+  const stopScenes = useCallback(
+    async (current: MusicVideoProject, from: number[]) => {
+      const stopping = new Set(from);
+      current.scenes.forEach((_, index) => {
+        if (stopping.has(index - 1) && carriesOn(current, index)) stopping.add(index);
+      });
+      setProject((previous) =>
+        previous?.id === current.id
+          ? {
+              ...previous,
+              scenes: previous.scenes.map((scene, i) => (stopping.has(i) ? { ...scene, waiting: undefined } : scene)),
+            }
+          : previous,
+      );
+      latest.current =
+        latest.current?.id === current.id
+          ? {
+              ...latest.current,
+              scenes: latest.current.scenes.map((scene, i) =>
+                stopping.has(i) ? { ...scene, waiting: undefined } : scene,
+              ),
+            }
+          : latest.current;
+      await Promise.all(
+        [...stopping].map((index) => {
+          const job = jobFor(current.scenes[index]);
+          return job && (job.phase === "queued" || job.phase === "running")
+            ? jobs.cancel(job.promptId)
+            : Promise.resolve();
+        }),
+      );
+    },
+    [jobFor, jobs],
+  );
+
+  const stopAll = useCallback(async () => {
+    if (!project) return;
+    sending.current += 1;
+    await stopScenes(
+      project,
+      project.scenes.map((_, index) => index),
+    );
+  }, [project, stopScenes]);
+
+  const cancelScene = useCallback(
+    async (index: number) => {
+      if (!project) return;
+      await stopScenes(project, [index]);
+    },
+    [project, stopScenes],
+  );
+
+  const rendering = useMemo(
+    () =>
+      Boolean(
+        project?.scenes.some((scene) => {
+          if (scene.waiting) return true;
+          const job = jobFor(scene);
+          return job?.phase === "queued" || job?.phase === "running";
+        }),
+      ),
+    [project, jobFor],
+  );
 
   /**
    * The chain: a scene waiting on the one before it is sent once that one's
@@ -1783,6 +1868,9 @@ export function useMusicVideo({
     canReshapeAt,
     renderAll,
     requeue,
+    stopAll,
+    cancelScene,
+    rendering,
     redo,
     takesFor,
     pickTake,

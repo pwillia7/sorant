@@ -408,6 +408,16 @@ export function MusicVideoPanel({ video }: { video: MusicVideoController }) {
                   : `Find ${video.lostCount === 1 ? "the lost clip" : `the ${video.lostCount} lost clips`} on the machine`}
               </Button>
             ) : null}
+            {video.rendering ? (
+              <Button
+                variant="danger"
+                icon={<Ban className="size-4" aria-hidden="true" />}
+                onClick={() => void video.stopAll()}
+                title="Takes every scene still queued or rendering off the machine, and sends none of the ones waiting. Finished scenes keep their takes, and Render picks up where this stopped."
+              >
+                Stop rendering
+              </Button>
+            ) : null}
             {unrendered > 0 ? (
               <Button
                 variant={video.lostCount > 0 ? "secondary" : "primary"}
@@ -1323,6 +1333,17 @@ function SceneCard({
             </Badge>
           )}
           <span className="ml-auto flex items-center gap-1">
+            {job?.phase === "queued" || job?.phase === "running" || scene.waiting ? (
+              <Button
+                variant="quiet-danger"
+                size="xs"
+                icon={<Ban className="size-3.5" aria-hidden="true" />}
+                onClick={() => void video.cancelScene(index)}
+                title={`${job?.phase === "running" ? "Stop rendering this scene" : "Take this scene out of the queue"}${carriesOn(project, index + 1) ? `, and scene ${index + 2}, which carries on from it` : ""}. Render sends it again later.`}
+              >
+                Cancel
+              </Button>
+            ) : null}
             {changedInQueue ? (
               <Button
                 variant="primary"
