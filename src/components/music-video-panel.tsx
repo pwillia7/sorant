@@ -29,6 +29,7 @@ import {
   openerOf,
   SCENE_VOICES,
   sceneHasReferences,
+  sceneInputs,
   videoReferences,
   videoVoices,
   voicesOf,
@@ -356,7 +357,9 @@ export function MusicVideoPanel({ video }: { video: MusicVideoController }) {
             {scenes.map((scene, index) => {
               const job = jobs[index];
               const clip = sceneClip(job);
-              const busy = job?.phase === "queued" || job?.phase === "running";
+              // Locked only once it is rendering. A scene still waiting in the
+              // queue can be changed and sent again before it starts.
+              const busy = job?.phase === "running";
               return (
                 <li key={scene.id ?? `${scene.start}-${index}`}>
                   <SceneCard
@@ -886,6 +889,12 @@ function ScenePictures({
   const slots = own ? Math.min(own.length + 1, MUSIC_VIDEO_PICTURES) : 0;
   return (
     <div className="flex flex-col gap-2">
+      {carriesOn(project, index) ? (
+        <p className="text-[12px] leading-relaxed text-fg-muted">
+          This scene carries on from scene {index}, so it is drawn from that scene&apos;s last second, not from pictures. Click
+          &ldquo;carries on from {index}&rdquo; to draw it on its own with these.
+        </p>
+      ) : null}
       <div className="mt-2 flex flex-col gap-3">
         {own ? (
           <>
@@ -1005,6 +1014,12 @@ function SceneVoices({
   const named = (voice: SceneVoice | undefined, fallback: string) => voice?.owner || fallback;
   return (
     <div className="flex flex-col gap-2">
+      {carriesOn(project, index) ? (
+        <p className="text-[12px] leading-relaxed text-fg-muted">
+          This scene carries on from scene {index}, so it is drawn from that scene&apos;s last second, not from voice recordings. Click
+          &ldquo;carries on from {index}&rdquo; to draw it on its own with these.
+        </p>
+      ) : null}
       <div className="mt-2 flex flex-col gap-3">
         {own ? (
           <>
@@ -1153,6 +1168,7 @@ function SceneCard({
   index: number;
   job: Job | undefined;
   clip: ReturnType<typeof sceneClip>;
+  /** Rendering: what it was sent with can no longer change. */
   busy: boolean;
   story: boolean;
   video: MusicVideoController;
@@ -1187,6 +1203,10 @@ function SceneCard({
   ];
   const shown = tabs.some((entry) => entry.id === tab) ? tab : "shot";
   const finished = job && (job.phase === "done" || ["error", "cancelled", "unknown"].includes(job.phase));
+  // Queued, and since changed: its pictures, voices, lines or shot no longer
+  // read as they did when it was sent.
+  const changedInQueue =
+    job?.phase === "queued" && Boolean(scene.sentInputs) && scene.sentInputs !== sceneInputs(project, index);
 
   return (
     <div className="grid gap-3 rounded-lg border border-border-default p-3 sm:grid-cols-[240px_minmax(0,1fr)]">
@@ -1303,6 +1323,17 @@ function SceneCard({
             </Badge>
           )}
           <span className="ml-auto flex items-center gap-1">
+            {changedInQueue ? (
+              <Button
+                variant="primary"
+                size="xs"
+                icon={<RefreshCw className="size-3.5" aria-hidden="true" />}
+                onClick={() => void video.requeue(index)}
+                title="Changed since it was queued. Takes it out of the queue and sends it again as it is now, on the same seed — it goes to the back of the queue."
+              >
+                Re-queue with changes
+              </Button>
+            ) : null}
             {finished ? (
               <Button
                 variant="quiet"
@@ -1380,9 +1411,10 @@ function SceneCard({
               value={scene.shot}
               rows={3}
               maxLength={2000}
-              // Editable except while its take is in the queue: the run has
-              // already been handed what it said. And while the shot is being
-              // rewritten, which would replace it.
+              // Editable except while its take is rendering: the run has
+              // already been handed what it said. A queued one can be changed
+              // and re-queued. And not while the shot is being rewritten,
+              // which would replace it.
               disabled={busy || Boolean(scene.rewritePromptId)}
               onChange={(value) => video.editShot(index, value)}
             />

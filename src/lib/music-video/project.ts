@@ -4,7 +4,7 @@ import {
   referencesIn,
   referenceValues,
 } from "@/lib/workflows/minimax-common";
-import { MAX_SCRIPT_LINES, parseScript, scriptToken } from "@/lib/workflows/script-lines";
+import { MAX_SCRIPT_LINES, parseScript, SCRIPT_PARAM, scriptToken } from "@/lib/workflows/script-lines";
 import type { ParamValue } from "@/lib/workflows/types";
 import {
   clock,
@@ -187,6 +187,39 @@ export interface ProjectScene extends SceneWindow, Partial<OutlineScene> {
    * starts from that scene's last frames, so it cannot be sent until they exist.
    */
   waiting?: boolean;
+  /**
+   * What the scene was sent with, as `sceneInputs` read it then. A queued
+   * scene whose inputs now read differently has been changed since, and can
+   * be sent again with the change before it starts.
+   */
+  sentInputs?: string;
+}
+
+/**
+ * Everything of a scene's own that its render is made from, as one string to
+ * compare: its words, its length, whether it carries on, and the pictures and
+ * voices it would be given now — the video's where it has none of its own, so
+ * a change to those shows on every queued scene they reach.
+ */
+export function sceneInputs(project: MusicVideoProject, index: number): string {
+  const scene = project.scenes[index];
+  if (!scene) return "";
+  const story = project.kind === "story";
+  // One that carries on is drawn from the scene before, not its pictures or voices.
+  const continues = carriesOn(project, index);
+  const voices = story && !continues ? voicesOf(project, scene) : [];
+  return JSON.stringify({
+    shot: scene.shot,
+    lines: scene.lines ?? "",
+    place: scene.place ?? "",
+    seconds: renderSeconds(scene),
+    continues,
+    references: continues
+      ? []
+      : (scene.references ?? videoReferences(project)).map((reference) => [reference.image, reference.keep]),
+    voices: voices.map((voice) => [voice.audio, voice.owner, voice.start, voice.seconds, voice.length]),
+    opener: story ? openerOf(scene, voices) : "",
+  });
 }
 
 /** One thing asked of the director. */
@@ -742,6 +775,12 @@ export function sceneValues(
   scene: ProjectScene,
   index: number,
   scoped: string[],
+  /**
+   * Whether the workflow this goes to has a Lines box. Without one the shot
+   * keeps its lines as quoted words: a placeholder nothing fills in reaches
+   * H3 as "{{LINE_2}}", and comes back as gibberish.
+   */
+  linesBox = true,
 ): Record<string, ParamValue> {
   const values: Record<string, ParamValue> = {};
   for (const id of scoped) {
@@ -762,7 +801,7 @@ export function sceneValues(
   const pictures = leadingReferences({ ...values, ...own }, MUSIC_VIDEO_PICTURES);
   // A story's lines go through the Lines box, and the shot points at them
   // rather than quoting them. See withLineTokens.
-  const script = project.kind === "story" ? sceneScript(scene.lines) : "";
+  const script = project.kind === "story" && linesBox ? sceneScript(scene.lines) : "";
   const shot = `${withLineTokens(withoutMissingPictures(scene.shot ?? "", pictures), script)}${lookNote}`;
   const background = (noun: string, note = "") => {
     if (!idea) return `${shot}${note ? `\n\n(${note.trim()})` : ""}`;
@@ -789,7 +828,7 @@ export function sceneValues(
       ...values,
       ...own,
       ...voiceValues(voices, openerOf(scene, voices)),
-      [SCRIPT_ID]: script,
+      [SCRIPT_PARAM]: script,
       // Its own length, made whole: the join keeps every frame of it.
       duration: renderSeconds(scene),
       // Without lines the scene's director is free to write some, and a
@@ -865,8 +904,6 @@ export function withoutMissingPictures(shot: string, pictures: number): string {
     );
 }
 
-/** Reference to Video's Lines box. */
-const SCRIPT_ID = "script_lines";
 /** The Lines box's own limit. Over it the scene's lines stay in the shot alone. */
 const SCRIPT_LIMIT = 1200;
 
@@ -1131,8 +1168,9 @@ export function chainValues(
   index: number,
   scoped: string[],
   source: { ref: string; tail: string | null },
+  linesBox = true,
 ): Record<string, ParamValue> {
-  const own = sceneValues(project, scene, index, scoped);
+  const own = sceneValues(project, scene, index, scoped, linesBox);
   const earlier: string[] = [];
   for (let at = index - 1; at >= 0; at -= 1) {
     const shot = project.scenes[at]?.shot?.trim();

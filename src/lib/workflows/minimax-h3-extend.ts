@@ -8,6 +8,8 @@ import {
   tailFileFor,
 } from "./latent-tail";
 import { rewriteModelParam, rewriteNode } from "./rewrite-model";
+import { scriptDirectorBlock, scriptNodes } from "./script-lines";
+import { checkScriptLines, SCRIPT_PARAM, scriptParam } from "./script-param";
 import type { ParamDef, ParamValue, WorkflowDef, TextParam } from "./types";
 import {
   directorBypassFor,
@@ -90,7 +92,15 @@ const VIDEO_NODE = "126";
  */
 const SOURCE_FPS = 24;
 
+/**
+ * The user's lines, swapped in between the director and the model, as on
+ * Reference to Video. A multi-scene video's scene that carries on names its
+ * lines here by placeholder too. See script-lines.ts.
+ */
+const SCRIPT = scriptNodes(["123", 0]);
+
 const graph: ComfyGraph = {
+  ...SCRIPT.nodes,
   // The clip, read at 24 fps.
   //
   // VHS's loader, forcing the rate, because this graph *joins* the source to
@@ -257,7 +267,9 @@ const graph: ComfyGraph = {
   "105:104": {
     class_type: "MiniMaxH3ImageToVideo",
     inputs: {
-      prompt: ["123", 0],
+      // Through the script's swaps, so the user's lines reach the model word
+      // for word. With no script they change nothing.
+      prompt: SCRIPT.output,
       width: ["120", 0],
       height: ["120", 1],
       length: ["105:107", 1],
@@ -570,6 +582,7 @@ ${story}`;
  * would start the extension on frames that are not there.
  */
 function finalize(graph: ComfyGraph, values: Record<string, ParamValue>) {
+  checkScriptLines(values);
   seam(graph, values);
   const seconds = Number(values[CLIP_SECONDS_PARAM]) || 0;
   if (seconds > LONG_SOURCE_SECONDS) longSource(graph, values, seconds);
@@ -645,7 +658,12 @@ function newPartOnly(graph: ComfyGraph, images: [string, number], audio: [string
  * graph so that adding a second contributor is a matter of passing this along
  * rather than of noticing that it needed to be.
  */
-const director = directorTarget(ids, EXTEND_DIRECTOR, [storyBlock]);
+const director = directorTarget(ids, EXTEND_DIRECTOR, [
+  storyBlock,
+  // Last: it overrides anything above that has the director write dialogue
+  // of its own. Empty with no script.
+  (values) => scriptDirectorBlock(values, SCRIPT_PARAM, "integrated_multimodal_description"),
+]);
 
 const bypass = directorBypassFor(ids);
 
@@ -697,6 +715,7 @@ const params: ParamDef[] = [
     hint: "The next beat. The clip's people, place and camera carry over.",
     placeholder: "Then she opens the door and steps out into the rain.",
   },
+  scriptParam(director),
   {
     id: STORY_PARAM,
     label: "Story so far",

@@ -2,6 +2,8 @@ import type { ComfyGraph } from "@/lib/comfy";
 import { hideDirectorOnly } from "./director";
 import { latentTailNodes } from "./latent-tail";
 import { rewriteModelParam, rewriteNode } from "./rewrite-model";
+import { scriptDirectorBlock, scriptNodes } from "./script-lines";
+import { checkScriptLines, SCRIPT_PARAM, scriptParam } from "./script-param";
 import type { ParamDef, WorkflowDef, TextParam } from "./types";
 import {
   directorBypassFor,
@@ -42,7 +44,15 @@ import {
  *    perfectly good prompt here — see TEXT_DIRECTOR in minimax-common.
  */
 
+/**
+ * The user's lines, swapped in between the director and the model, as on
+ * Reference to Video. A multi-scene video's scene with nothing to build from
+ * renders here and names its lines by placeholder too. See script-lines.ts.
+ */
+const SCRIPT = scriptNodes(["121", 0]);
+
 const graph: ComfyGraph = {
+  ...SCRIPT.nodes,
   "92": {
     class_type: "SaveVideo",
     inputs: {
@@ -168,7 +178,9 @@ const graph: ComfyGraph = {
   "105:104": {
     class_type: "MiniMaxH3ImageToVideo",
     inputs: {
-      prompt: ["121", 0],
+      // Through the script's swaps, so the user's lines reach the model word
+      // for word. With no script they change nothing.
+      prompt: SCRIPT.output,
       width: ["115", 0],
       height: ["115", 1],
       length: ["105:107", 1],
@@ -220,7 +232,12 @@ const ids: MinimaxNodeIds = {
  * graph so that adding a second contributor is a matter of passing this along
  * rather than of noticing that it needed to be.
  */
-const director = directorTarget(ids, TEXT_DIRECTOR, [lookBlock]);
+const director = directorTarget(ids, TEXT_DIRECTOR, [
+  lookBlock,
+  // Last: it overrides anything above that has the director write dialogue
+  // of its own. Empty with no script.
+  (values) => scriptDirectorBlock(values, SCRIPT_PARAM, "integrated_multimodal_description"),
+]);
 
 const bypass = directorBypassFor(ids);
 
@@ -235,6 +252,7 @@ const params: ParamDef[] = [
     label: "What happens",
     hint: "One line is enough — a director writes the shots, camera and sound from it.",
   },
+  scriptParam(director),
   literalPromptParam(),
   rewriteModelParam(graph, [ids.director]),
 
@@ -283,4 +301,6 @@ export const minimaxH3: WorkflowDef = {
   // its LoRAs are not made for.
   patches: [h3ContentLora(), ...h3Patches()],
   stepSampler: h3StepSampler(),
+  // Nothing about the graph changes per run: only the Lines box's limit.
+  finalize: (_graph, values) => checkScriptLines(values),
 };

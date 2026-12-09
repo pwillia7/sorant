@@ -33,6 +33,7 @@ import {
   parsePlan,
   readShots,
   sceneHasReferences,
+  sceneInputs,
   sceneList,
   sceneValues,
   shotRequest,
@@ -67,6 +68,7 @@ import {
 import { findVocals } from "@/lib/music-video/vocals";
 import { FPS } from "@/lib/workflows/minimax-common";
 import type { RunModes } from "@/lib/workflows/modes";
+import { SCRIPT_PARAM } from "@/lib/workflows/script-lines";
 import { defaultValuesFor, type ParamValue, type WorkflowSummary } from "@/lib/workflows/types";
 
 /**
@@ -219,6 +221,12 @@ export interface MusicVideoController {
    */
   redo: (index: number) => Promise<void>;
   /**
+   * Send a queued scene again with what has changed since it was sent — its
+   * pictures, voices, lines or shot — on the seed it had. The queued run is
+   * taken out of the queue first. See `sceneInputs`.
+   */
+  requeue: (index: number) => Promise<void>;
+  /**
    * Every take of a scene worth offering, oldest first: the finished ones, and
    * whichever the scene is using or still has in the queue.
    */
@@ -350,9 +358,14 @@ const failed = (job: Job | undefined) =>
   job !== undefined && ["error", "cancelled", "unknown"].includes(job.phase);
 
 /** A scene's run recorded against it, once sent. */
-const sentPatch = (sent: { promptId: string; continuedFrom?: string }): Partial<ProjectScene> => ({
+const sentPatch = (sent: {
+  promptId: string;
+  continuedFrom?: string;
+  inputs?: string;
+}): Partial<ProjectScene> => ({
   promptId: sent.promptId,
   continuedFrom: sent.continuedFrom,
+  sentInputs: sent.inputs,
   waiting: undefined,
 });
 
@@ -1174,7 +1187,7 @@ export function useMusicVideo({
       current: MusicVideoProject,
       index: number,
       fresh: boolean,
-    ): Promise<{ promptId: string; continuedFrom?: string } | "waiting" | null> => {
+    ): Promise<{ promptId: string; continuedFrom?: string; inputs: string } | "waiting" | null> => {
       const scene = current.scenes[index];
       // Under the first scene in the history, so a video's scenes read as one
       // family rather than forty unrelated clips.
@@ -1202,12 +1215,21 @@ export function useMusicVideo({
             tailOf: beforeJob.promptId,
           }),
         });
-        const values = chainValues(current, scene, index, scoped, { ref, tail: tail ?? null });
         const known = new Set(continuedSceneWorkflow.params.map((param) => param.id));
+        const values = chainValues(
+          current,
+          scene,
+          index,
+          scoped,
+          { ref, tail: tail ?? null },
+          known.has(SCRIPT_PARAM),
+        );
         for (const id of Object.keys(values)) if (!known.has(id)) delete values[id];
         if (fresh) values.seed = -1;
         const promptId = await jobs.submit(continuedSceneWorkflow, values, options);
-        return promptId ? { promptId, continuedFrom: beforeJob.promptId } : null;
+        return promptId
+          ? { promptId, continuedFrom: beforeJob.promptId, inputs: sceneInputs(current, index) }
+          : null;
       }
 
       // Nothing for Reference to Video to build from: Text to Video, with
@@ -1215,14 +1237,14 @@ export function useMusicVideo({
       const bare = !sceneHasReferences(current, scene);
       const target = bare ? bareSceneWorkflow : sceneWorkflow;
       if (!target) return null;
-      const values = sceneValues(current, scene, index, scoped);
+      const known = new Set(target.params.map((param) => param.id));
+      const values = sceneValues(current, scene, index, scoped, known.has(SCRIPT_PARAM));
       if (bare) {
-        const known = new Set(target.params.map((param) => param.id));
         for (const id of Object.keys(values)) if (!known.has(id)) delete values[id];
       }
       if (fresh) values.seed = -1;
       const promptId = await jobs.submit(target, values, options);
-      return promptId ? { promptId } : null;
+      return promptId ? { promptId, inputs: sceneInputs(current, index) } : null;
     },
     [sceneWorkflow, bareSceneWorkflow, continuedSceneWorkflow, scoped, jobs, modes, jobFor],
   );
@@ -1376,8 +1398,8 @@ export function useMusicVideo({
     });
   }, [project, jobFor, submitScene]);
 
-  const redo = useCallback(
-    async (index: number) => {
+  const resend = useCallback(
+    async (index: number, fresh: boolean) => {
       if (!project) return;
       const old = jobFor(project.scenes[index]);
       if (old && (old.phase === "queued" || old.phase === "running")) {
@@ -1385,7 +1407,7 @@ export function useMusicVideo({
       }
       let result: Awaited<ReturnType<typeof submitScene>>;
       try {
-        result = await submitScene(project, index, true);
+        result = await submitScene(project, index, fresh);
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : `Scene ${index + 1} could not be sent.`);
         return;
@@ -1408,6 +1430,8 @@ export function useMusicVideo({
     },
     [project, jobFor, jobs, submitScene],
   );
+  const redo = useCallback((index: number) => resend(index, true), [resend]);
+  const requeue = useCallback((index: number) => resend(index, false), [resend]);
 
   /**
    * Join a set of clips, one per scene, under the song. The same graph for the
@@ -1758,6 +1782,7 @@ export function useMusicVideo({
     removeScene,
     canReshapeAt,
     renderAll,
+    requeue,
     redo,
     takesFor,
     pickTake,

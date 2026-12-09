@@ -26,6 +26,9 @@ import type { ParamValue } from "./types";
  * Client-safe: the form imports the parser and the counts for its meter.
  */
 
+/** The Lines box's id, the same on every graph that has one. See script-param.ts. */
+export const SCRIPT_PARAM = "script_lines";
+
 /** As many lines as a 15-second clip has any business holding. */
 export const MAX_SCRIPT_LINES = 6;
 
@@ -143,6 +146,8 @@ export function scriptTargets(param: string) {
 export function scriptDirectorBlock(
   values: Record<string, ParamValue>,
   param: string,
+  /** Where the director's format puts the timeline: Extend's has its own name for it. */
+  section = "detailed_description",
 ): string {
   const lines = parseScript(String(values[param] ?? "")).slice(0, MAX_SCRIPT_LINES);
   if (lines.length === 0) return "";
@@ -169,7 +174,7 @@ The user has written out what is said in this video. These are its lines, in ord
 
 ${listing}
 
-Copy each <d> block into detailed_description exactly as shown, placeholder and all — "${scriptToken(1)}", never the words themselves. The words after the arrow are there so you know what is said and can stage it; they never appear anywhere in your text. The app puts them into the placeholders afterwards, word for word, and a line you write out in full instead is a line it can no longer guarantee. Change only the language tag, where a line is not in English.
+Copy each <d> block into ${section} exactly as shown, placeholder and all — "${scriptToken(1)}", never the words themselves. The words after the arrow are there so you know what is said and can stage it; they never appear anywhere in your text. The app puts them into the placeholders afterwards, word for word, and a line you write out in full instead is a line it can no longer guarantee. Change only the language tag, where a line is not in English.
 
 Only what is inside the tag changes. Everything outside it is written exactly as the rules above ask — the speaker, their speaker ID, how the line is delivered, and the voice reference it is spoken in wherever one belongs to that speaker — so a line with a referenced voice still names that voice on every line:
 
