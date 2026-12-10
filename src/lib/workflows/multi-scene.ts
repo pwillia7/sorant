@@ -4,6 +4,7 @@ import {
   MAX_SHOTS_PER_SCENE,
   MAX_STORY_SCENES,
   MIN_SHOT_SECONDS,
+  MUSIC_VIDEO_PICTURES,
   SCENE_JOINS_PARAM,
   asTakes,
   lastBeat,
@@ -17,6 +18,7 @@ import {
   type ShotRequest,
 } from "@/lib/music-video/scenes";
 import { storySceneCount } from "@/lib/music-video/project";
+import { leadingReferences, referenceKeep } from "./minimax-common";
 import { DIRECTOR_NODE, picturesBlock, plannedVideo } from "./planned-video";
 import type { ParamDef, ParamValue, WorkflowDef } from "./types";
 
@@ -47,9 +49,11 @@ Each scene will be generated separately by a video model, as a short clip of the
 
 Return ONLY a JSON object, with no markdown fence and nothing before or after it:
 
-{"concept":"...","scenes":[{"scene":1,"continues":false,"place":"...","happens":"...","lines":"...","seconds":6}],"look":"..."}
+{"concept":"...","cast":{},"scenes":[{"scene":1,"continues":false,"place":"...","happens":"...","lines":"...","seconds":6}],"look":"..."}
 
 "concept": three to five sentences on the video as a whole — who is in it, what happens, how it opens, where it turns and how it ends, and the places it moves through in order.
+
+"cast": who each picture of a person is in the story, by the picture's number — {"1":"the mayor"} — see THE CAST. {} when there is no picture of a person.
 
 Then exactly one entry per scene, in order, and "look" last, after every scene (see THE LOOK):
 
@@ -77,7 +81,9 @@ When the idea says what kind of footage the video is — TV broadcast footage, a
 
 Give each person one name or one plain description and use exactly those words for them in every scene. Use the names the user's idea gives. When it gives none, use a plain description — "the snooker player", "the old fisherman" — and never make up a name. In "place", "happens" and "lines", never describe anyone's face, hair, build or clothes: how everyone looks is written once, in "look", and given to every scene.
 
-Use what the user gave you. Every concrete thing in the idea — each person, place, object and event — should appear somewhere in the outline, where it belongs in the story.
+Use what the user gave you. Every concrete thing in the idea — each person, place, object and event — should appear somewhere in the outline, where it belongs in the story. Everyone the idea puts in a moment is in that moment's scenes: when the idea has someone escort, watch or wait for another, both are in "happens" there. And a line the idea gives someone is said where the idea has them say it, to whoever it is said to.
+
+Give each part of the story room in proportion to its weight in the idea. What the idea makes its heart — an argument, a confrontation, a chase, a reveal — gets several scenes and turns, built up, not one exchange; a passing detail gets a moment.
 
 Vary the shots the way a film does — a view of where we are before closer ones — unless the idea fixes the camera, as a security camera or a single take does. No two scenes are the same event.
 
@@ -105,11 +111,11 @@ Every scene is drawn by a video model that has never seen the others. Anyone it 
 Write it after the scenes, as short paragraphs separated by a blank line, so that it describes the people and things exactly as the scenes name them. Each scene is handed only the paragraphs whose name its "happens" or "lines" uses, so name them the same way there:
 
 - One for each person in the story who is in no picture and is seen in any scene, under the exact words "happens" uses for them: "The snooker player: a heavyset man in his fifties with a red, puffy face, thinning sandy hair combed over, and heavy jowls; he wears a creased white shirt, a loose black bow tie and a grey waistcoat with one button undone." Apparent age, build, face, hair and facial hair, and every garment with its colour — concrete enough that two strangers drawing him would draw the same man, and never a famous person's name. Only how they look: never what they do, feel or hold, since every scene is a different moment. Take what the idea says about them, and decide the rest. Make each one easy to tell apart from the others at a glance. A crowd, or someone only passing, needs none.
-- When a picture is set to keep only who someone is, what they wear, once for the whole video: "The man in <Picture 1> wears ...".
+- When a picture is set to keep only who someone is, what they wear, once for the whole video, under the name "cast" gives them: "The mayor wears ...".
 - One for each thing seen in more than one scene that has to look the same each time — a car, an animal, a robot, a prop the story turns on — under the exact words "happens" uses for it: "The McLaren car: a 2016 Formula 1 car in black and chrome with orange-red accents, ...". Its shape, colours, markings and size, and how it differs from the ordinary kind.
 - Last, one paragraph for the footage, opening "The footage:": what it is shot on and the year it is from, with its colour, contrast and grain — a modern HD television broadcast, a phone video, a 1990s camcorder tape, 16 mm film. The year is the one the idea sets the events in, never an older one: footage of a 2016 race is 2016 HD television, sharp and clean. Make it look old only when the idea is set then, or asks for it. Unless a picture sets the style: then leave it out.
 
-Never describe the face, hair or clothes of anyone in a picture that is kept whole: the picture defines them. With no pictures and nobody to describe, "look" is still the footage paragraph.`;
+Never describe the face, hair or clothes of anyone in a picture that is kept whole, under any name: the picture defines them. With no pictures and nobody to describe, "look" is still the footage paragraph.`;
 
 /**
  * One scene's shot, from the outline. A call per scene, for the reasons the
@@ -158,7 +164,24 @@ Nobody speaks anywhere in this video. Every "lines" is an empty string. Tell it 
   }
   return `THE LINES
 
-People may speak. "lines" holds what is said in the scene, one turn per line, each the speaker's name as "happens" uses it, a colon, and the words: "The girl: We're too late.\\nThe old fisherman: Then we run." Keep it short and spoken — at most three turns in a scene, each one sentence of under about ten words. The video model says each sentence as one unit and runs two together into a slur, so a second sentence is a second turn, under the same name on its own line. The video model needs about a second for every word: a line packed tighter than that comes back slurred. So the longest scene the range allows holds at most that many words, and a scene with a lot happening holds fewer. Not every scene needs words: leave "lines" an empty string where nobody speaks. Someone heard but not seen — a narrator, a commentator, a voice on a phone — has "(off-screen)" after their name: "The commentator (off-screen): And he's down." Never put stage directions, sounds or a picture label in "lines".`;
+People may speak. "lines" holds what is said in the scene, one turn per line, each the speaker's name as "happens" uses it, a colon, and the words: "The girl: We're too late.\\nThe old fisherman: Then we run." Keep it short and spoken — at most three turns in a scene, each one sentence of under about ten words. The video model says each sentence as one unit and runs two together into a slur, so a second sentence is a second turn, under the same name on its own line. The video model needs about a second for every word: a line packed tighter than that comes back slurred. So the longest scene the range allows holds at most that many words, and a scene with a lot happening holds fewer. Not every scene needs words: leave "lines" an empty string where nobody speaks. Someone heard but not seen — a narrator, a commentator, a voice on a phone — has "(off-screen)" after their name: "The commentator (off-screen): And he's down." Never for someone the scene shows. Never put stage directions, sounds or a picture label in "lines".`;
+}
+
+/**
+ * Who each picture of a person is, for the planner to fill "cast" with. A
+ * picture kept for its style or for clothes only is nobody in the story.
+ */
+function castBlock(values: Record<string, ParamValue>): string {
+  const people = Array.from({ length: leadingReferences(values, MUSIC_VIDEO_PICTURES) }, (_, i) => i + 1).filter(
+    (index) => ["everything", "identity"].includes(referenceKeep(values, index)),
+  );
+  if (people.length === 0) return "";
+  const labels = people.map((index) => `<Picture ${index}>`).join(", ");
+  return `THE CAST
+
+${people.length > 1 ? `${labels} are each` : `${labels} is`} someone in the story. Decide who, from the idea and what you see in ${people.length > 1 ? "them" : "it"} — the person the idea describes who fits the picture; with one picture and one main character, that character — and give "cast" an entry for ${people.length > 1 ? "each" : "it"}: its number and the plain name the scenes call them, the same words "happens" and "lines" use — {"${people[0]}":"the mayor"} — never a description of the picture. Where the idea gives them an age or a look that the picture does not match, the picture wins: it is who they are.
+
+A picture of someone goes only to the scenes that name them in "happens" or "lines", and the video model draws whoever it is handed into the scene. So name them in every scene they are in, and in no scene they are not in. A scene that carries on is drawn from the scene before and is given no pictures, so the scene where someone with a picture first appears never carries on: it starts fresh, with "continues": false. A picture that shows nobody in the story has no entry.`;
 }
 
 /** Whether scenes may carry on from each other, as the form sets it. See SCENE_JOINS_PARAM. */
@@ -181,7 +204,14 @@ Every scene is drawn on its own, with a cut between scenes. "continues" is false
   return "";
 }
 
-/** Who the voice recordings belong to, so their lines are written for them by name. */
+/**
+ * Who the voice recordings belong to, so their lines are written for them by
+ * name. A voice said to be someone in a picture — "the man in <Picture 1>" —
+ * is theirs under the name "cast" gives that picture: lines are never written
+ * under a picture label, and told to use "those same names" the planner wrote
+ * "The mayor" and the voice was matched to nobody. The app matches it through
+ * the cast. See voiceIsFor.
+ */
 function voicesBlock(values: Record<string, ParamValue>): string {
   if (values[DIALOGUE_PARAM] === false) return "";
   const owners = [
@@ -190,7 +220,11 @@ function voicesBlock(values: Record<string, ParamValue>): string {
   ]
     .filter(([audio]) => String(values[audio] ?? "").trim())
     .map(([, owner]) => String(values[owner] ?? "").trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((owner) => {
+      const picture = owner.match(/picture\s*(\d+)/i)?.[1];
+      return picture ? `whoever <Picture ${picture}> is in "cast" (under that name)` : owner;
+    });
   if (owners.length === 0) return "";
   // The video model hands a recording to whoever speaks first in a scene: a
   // scene opened by someone with no recording comes back with them in the
@@ -198,7 +232,7 @@ function voicesBlock(values: Record<string, ParamValue>): string {
   // apart in the 2026-09-29 tests.
   return `THE VOICES
 
-There are recordings of how ${owners.length > 1 ? "these people sound" : "this person sounds"}: ${owners.join("; ")}. Give them lines under those same names, so each line is spoken in the right voice. A scene is given a recording only when its speaker has a line in it, and the video model gives that recording to whoever speaks first — so in any scene where ${owners.length > 1 ? "one of them speaks" : "they speak"}, ${owners.length > 1 ? "one of them" : "they"} ${owners.length > 1 ? "has" : "have"} the scene's first line, before anyone without a recording. In a scene where two of them speak, say in "happens" which of them speaks first.`;
+There are recordings of how ${owners.length > 1 ? "these people sound" : "this person sounds"}: ${owners.join("; ")}. Give them lines under those names — the names "happens" uses for them, never a picture label — so each line is spoken in the right voice. A scene is given a recording only when its speaker has a line in it, and the video model gives that recording to whoever speaks first — so in any scene where ${owners.length > 1 ? "one of them speaks" : "they speak"}, ${owners.length > 1 ? "one of them" : "they"} ${owners.length > 1 ? "has" : "have"} the scene's first line, before anyone without a recording. In a scene where two of them speak, say in "happens" which of them speaks first.`;
 }
 
 /** The writer's instruction for one scene of a multi-scene outline. */
@@ -236,11 +270,16 @@ So your scene does not open on its place. Its place is where the camera arrives,
     .join(" ");
   return [
     MULTI_SCENE_WRITER,
-    picturesBlock(values),
+    picturesBlock(values, true),
     `THE VIDEO\n\n${outline.concept}`,
     // So "he" and "she" match who is described, without the writer
     // describing them: one anchor wrote "beside him" of a woman, and the
     // scene's director copied it.
+    outline.cast && Object.keys(outline.cast).length > 0
+      ? `THE CAST\n\n${Object.entries(outline.cast)
+          .map(([picture, name]) => `<Picture ${picture}> is ${name}.`)
+          .join(" ")} Call them by those names alone, and never write the picture label.`
+      : "",
     outline.look?.trim()
       ? `WHO IS WHO\n\nHow the people and things look is given to the video model with your shot. It is here only so you call each person "he" or "she" correctly and know which thing is which — never describe any of it:\n\n${outline.look.trim()}`
       : "",
@@ -260,7 +299,8 @@ ${scene.lines?.trim() ? `Lines:\n${scene.lines.trim()}` : "Lines: none — nobod
 const planned = plannedVideo({
   planner: MULTI_SCENE_PLANNER,
   noun: "a video",
-  blocks: [dialogueBlock, voicesBlock, joinsBlock],
+  blocks: [castBlock, dialogueBlock, voicesBlock, joinsBlock],
+  cast: true,
   shotSystem,
   unplanned: {
     message: "The scenes have not been counted yet. Press Plan again.",

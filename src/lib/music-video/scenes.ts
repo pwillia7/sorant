@@ -126,6 +126,8 @@ export interface ShotRequest {
   current?: Record<number, string>;
   /** How the people and recurring things look, for the writer's pronouns only. */
   look?: string;
+  /** Who each picture of a person is in a story, by picture number: {"1": "the mayor"}. */
+  cast?: Record<string, string>;
 }
 
 /**
@@ -139,6 +141,7 @@ export interface PlanRevision {
     concept: string;
     scenes: Array<Record<string, unknown>>;
     look?: string;
+    cast?: Record<string, string>;
   };
 }
 

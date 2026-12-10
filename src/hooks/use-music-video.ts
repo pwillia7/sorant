@@ -31,6 +31,7 @@ import {
   outlined,
   outlineShot,
   parsePlan,
+  bringsInPictured,
   readShots,
   sceneHasReferences,
   sceneInputs,
@@ -141,6 +142,7 @@ export interface MusicVideoController {
   /** Whether the director is busy with an ask, or writing shots. */
   asking: boolean;
   editLook: (look: string) => void;
+  editCast: (picture: number, name: string) => void;
   /**
    * Whether a multi-scene video's scene carries on from the end of the one
    * before, rendered from its last second, or is drawn afresh after a cut.
@@ -520,6 +522,7 @@ export function useMusicVideo({
         project.values,
         MUSIC_VIDEO_PICTURES,
         project.kind === "story",
+        plan.cast,
       );
       // The plan is a step, not a result: it has no file, and a history entry
       // that never shows anything is clutter.
@@ -586,13 +589,20 @@ export function useMusicVideo({
         ? asTakes(
             merged.map((scene, index) => ({
               ...scene,
-              continues: index > 0 && (joins === "continuous" || (joins === "director" && scene.continues === true)),
+              continues:
+                index > 0 &&
+                (joins === "continuous" ||
+                  (joins === "director" &&
+                    scene.continues === true &&
+                    // Someone with a picture arriving is drawn afresh, from it.
+                    !bringsInPictured(plan.cast, merged[index - 1], scene))),
             })),
           )
         : merged;
       setProject({
         ...project,
         look,
+        ...(story ? { cast: plan.cast } : {}),
         concept: plan.concept,
         // A story's scenes are as long as the planner made them.
         scenes: project.kind === "story" ? retimed(scenes) : scenes,
@@ -830,6 +840,8 @@ export function useMusicVideo({
       beforeAsk: askSnapshot(project),
       concept: plan.concept || project.concept,
       look: story ? revisedLook(project.look, plan.look) : project.look,
+      // A revision that recast someone says so; one that said nothing keeps the cast.
+      cast: story && Object.keys(plan.cast).length > 0 ? plan.cast : project.cast,
       scenes: project.scenes.map((scene, index) => {
         const line = plan.outline[index];
         // A scene the reply left out keeps its line; its shot is still
@@ -1056,6 +1068,17 @@ export function useMusicVideo({
   /** How the subjects look in every scene. Read by each scene as it is sent. */
   const editLook = useCallback((look: string) => {
     setProject((previous) => (previous ? { ...previous, look } : previous));
+  }, []);
+
+  /** Who one picture is in the story. Read by each scene as it is sent. */
+  const editCast = useCallback((picture: number, name: string) => {
+    setProject((previous) => {
+      if (!previous) return previous;
+      const cast = { ...(previous.cast ?? {}) };
+      if (name.trim()) cast[String(picture)] = name;
+      else delete cast[String(picture)];
+      return { ...previous, cast };
+    });
   }, []);
 
   const editContinues = useCallback((index: number, continues: boolean) => {
@@ -1869,6 +1892,7 @@ export function useMusicVideo({
     undoAsk,
     asking,
     editLook,
+    editCast,
     editContinues,
     editReferences,
     editVoices,

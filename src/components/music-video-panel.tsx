@@ -27,6 +27,7 @@ import {
   MUSIC_VIDEO_FRAME_RATES,
   MUSIC_VIDEO_UPSCALE_SIZES,
   openerOf,
+  picturesOf,
   SCENE_VOICES,
   sceneHasReferences,
   sceneInputs,
@@ -335,6 +336,7 @@ export function MusicVideoPanel({ video }: { video: MusicVideoController }) {
                   ? "Given word for word to every scene, so each person keeps one face and outfit, and the footage one look, across the cuts. Edits apply to scenes rendered from now on."
                   : "Given word for word to every scene, so the costume and any style picture\u2019s look hold across the cuts. Edits apply to scenes rendered from now on."}
               </p>
+              {project.kind === "story" ? <CastFields video={video} /> : null}
             </div>
           ) : null}
           {project ? (
@@ -890,6 +892,8 @@ function ScenePictures({
   if (!project || !scene) return null;
   const own = scene.references;
   const shared = videoReferences(project);
+  // A story's scene is given only the pictures of the people in it.
+  const { references: used, absent } = picturesOf(project, scene);
   const look = keepsVideoLook(project, scene);
   // Kept contiguous, as the form keeps its slots: a cleared picture closes up.
   const set = (update: (current: SceneReference[]) => SceneReference[]) =>
@@ -973,7 +977,13 @@ function ScenePictures({
         ) : (
           <div className="flex flex-wrap items-center gap-3">
             <p className="min-w-0 flex-1 text-[12px] leading-snug text-fg-subtle">
-              {shared.length > 0
+              {absent.length > 0
+                ? `${
+                    used.length > 0
+                      ? `Renders from ${used.length === 1 ? "one of the video's pictures" : `${used.length} of the video's pictures`}`
+                      : "Renders without the video's pictures"
+                  }: ${absent.join(" and ")} ${absent.length === 1 ? "is" : "are"} not in this scene, so ${absent.length === 1 ? "their picture is" : "their pictures are"} left out. Name them in What happens to put them in.`
+                : shared.length > 0
                 ? `Renders from the video's ${shared.length === 1 ? "picture" : `${shared.length} pictures`}.`
                 : project.kind === "story"
                   ? "The video has no pictures."
@@ -990,6 +1000,43 @@ function ScenePictures({
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Who each picture of a person is in a story, as the planner cast it. A
+ * scene is given a picture only where it names that person, and a voice said
+ * to be the picture's is matched to their lines by this name. See picturesOf.
+ */
+function CastFields({ video }: { video: MusicVideoController }) {
+  const project = video.project;
+  if (!project) return null;
+  const people = videoReferences(project)
+    .map((reference, index) => ({ ...reference, picture: index + 1 }))
+    .filter((reference) => reference.keep === "everything" || reference.keep === "identity");
+  if (people.length === 0) return null;
+  return (
+    <div className="mt-3 flex flex-col gap-2">
+      {people.map(({ picture }) => {
+        const id = `music-video-cast-${picture}`;
+        return (
+          <div key={picture} className="flex flex-col gap-1">
+            <label htmlFor={id} className="text-[12px] text-fg-muted">
+              Who &lt;Picture {picture}&gt; is in the story
+            </label>
+            <TextInput
+              id={id}
+              value={project.cast?.[String(picture)] ?? ""}
+              placeholder="the mayor"
+              onChange={(name) => video.editCast(picture, name)}
+            />
+          </div>
+        );
+      })}
+      <p className="text-[12px] leading-snug text-fg-subtle">
+        By the name the scenes use. A scene gets the picture only where it names them, and a voice set to be this picture&apos;s person goes to their lines. Empty, the picture goes to every scene.
+      </p>
     </div>
   );
 }
@@ -1020,7 +1067,7 @@ function SceneVoices({
   const set = (update: (current: SceneVoice[]) => SceneVoice[]) =>
     video.editVoices(index, (current) => update(current ?? []).filter((voice) => voice.audio));
   const slots = own ? Math.min(own.length + 1, SCENE_VOICES) : 0;
-  const guessed = openerOf({ ...scene, opener: undefined }, voices);
+  const guessed = openerOf({ ...scene, opener: undefined }, voices, project.cast);
   const named = (voice: SceneVoice | undefined, fallback: string) => voice?.owner || fallback;
   return (
     <div className="flex flex-col gap-2">

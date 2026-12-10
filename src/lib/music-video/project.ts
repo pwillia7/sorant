@@ -62,6 +62,12 @@ export interface MusicVideoProject {
    */
   look?: string;
   /**
+   * Who each picture of a person is in a multi-scene story, by picture number
+   * from 1: {"1": "the mayor"}. The planner's, until someone edits it. See
+   * `picturesOf` and `voiceIsFor`, which are what it is for.
+   */
+  cast?: Cast;
+  /**
    * The planner revising the whole plan to an ask, while it runs. The ask
    * waits in `revising` for the shots to be written to it once it is in.
    */
@@ -217,9 +223,11 @@ export function sceneInputs(project: MusicVideoProject, index: number): string {
     continues,
     references: continues
       ? []
-      : (scene.references ?? videoReferences(project)).map((reference) => [reference.image, reference.keep]),
+      : (scene.references ?? (story ? picturesOf(project, scene).references : videoReferences(project))).map(
+          (reference) => [reference.image, reference.keep],
+        ),
     voices: voices.map((voice) => [voice.audio, voice.owner, voice.start, voice.seconds, voice.length]),
-    opener: story ? openerOf(scene, voices) : "",
+    opener: story ? openerOf(scene, voices, project.cast) : "",
   });
 }
 
@@ -235,6 +243,7 @@ export interface DirectorAsk {
 export interface AskSnapshot {
   concept?: string;
   look?: string;
+  cast?: Cast;
   scenes: Array<Pick<ProjectScene, "place" | "happens" | "lines" | "sings" | "part" | "shot">>;
 }
 
@@ -243,6 +252,7 @@ export function askSnapshot(project: MusicVideoProject): AskSnapshot {
   return {
     concept: project.concept,
     look: project.look,
+    cast: project.cast,
     scenes: project.scenes.map(({ place, happens, lines, sings, part, shot }) => ({
       place,
       happens,
@@ -264,6 +274,7 @@ export function restoreSnapshot(project: MusicVideoProject, snapshot: AskSnapsho
     ...project,
     concept: snapshot.concept,
     look: snapshot.look,
+    cast: snapshot.cast,
     beforeAsk: undefined,
     scenes: project.scenes.map((scene, index) =>
       snapshot.scenes[index] ? { ...scene, ...snapshot.scenes[index] } : scene,
@@ -301,7 +312,7 @@ export function planRevision(project: MusicVideoProject, ask: string): string {
               happens: scene.happens ?? "",
             },
       ),
-      ...(story ? { look: project.look ?? "" } : {}),
+      ...(story ? { look: project.look ?? "", cast: project.cast ?? {} } : {}),
     },
   };
   return JSON.stringify(revision);
@@ -395,14 +406,171 @@ export function sceneSpeakers(lines: string | undefined): string[] {
  * Whether a voice is the one a speaker's lines are written for: either name
  * inside the other, as whole words — "Mara" for "Mara Jones", "the fisherman"
  * for "the old fisherman" — so "Al" is never "Alice".
+ *
+ * A voice may be said to be whoever is in a picture — "the man in
+ * <Picture 1>", the way Reference to Video asks for it — and the lines are
+ * never written under a picture label: the teleport story's planner, told to
+ * give him lines "under that name" and to put no picture label in a line,
+ * wrote them as "The mayor", and the voice reached no scene at all. So a
+ * picture's owner is also whoever the cast says that picture is.
  */
-function voiceIsFor(voice: SceneVoice, speaker: string): boolean {
+function voiceIsFor(voice: SceneVoice, speaker: string, cast?: Cast): boolean {
   const words = (text: string) =>
     ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").replace(/^\s*(the|a|an)\s+/, "").trim()} `;
-  const owner = words(voice.owner);
   const name = words(speaker);
-  if (owner.trim() === "" || name.trim() === "") return false;
-  return owner.includes(name) || name.includes(owner);
+  if (name.trim() === "") return false;
+  return ownerNames(voice.owner, cast).some((owner) => {
+    const said = words(owner);
+    return said.trim() !== "" && (said.includes(name) || name.includes(said));
+  });
+}
+
+/** The names a voice's owner goes by: as written, and as the cast names a picture it points at. */
+function ownerNames(owner: string, cast?: Cast): string[] {
+  const picture = owner.match(/picture\s*(\d+)/i)?.[1];
+  const named = picture ? cast?.[picture]?.trim() : "";
+  // "The man in <Picture 1>" is not a name to match lines by: "man" is in
+  // too many of them. Once the cast says who he is, that is his name.
+  return named ? [named] : [owner];
+}
+
+/**
+ * Who each picture of a person is in a multi-scene story, by picture number
+ * from 1, as the planner cast it: {"1": "the mayor"}.
+ *
+ * Without it nothing said who the picture was. The teleport story's idea
+ * named "the mayor" and the user gave his photo; the scenes called him the
+ * mayor, the look called him "the man in <Picture 1>", and each scene's
+ * director guessed — one right, one putting him into a scene he was not in.
+ */
+export type Cast = Record<string, string>;
+
+/**
+ * Whether a scene has someone in it, by the name the cast gives them: in its
+ * place, what happens, who speaks, or its shot outside the quoted words —
+ * "You're a delusional old man, Mr. Mayor" is said to the mayor, not by him,
+ * and the scene it closes has only the official in it. The last word of the
+ * name is enough, as in `lookForScene`: "the old mayor" is the mayor.
+ */
+function sceneNames(scene: ProjectScene, name: string): boolean {
+  const flat = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const text = ` ${flat(
+    [
+      scene.place ?? "",
+      scene.happens ?? "",
+      sceneSpeakers(scene.lines).join(" "),
+      (scene.shot ?? "").replace(/"[^"]*"|“[^”]*”/g, " "),
+    ].join(" "),
+  )} `;
+  const words = flat(name).replace(/^(the|a|an) /, "");
+  if (!words) return true;
+  const last = words.split(" ").at(-1) ?? "";
+  return text.includes(` ${words} `) || (last !== "" && text.includes(` ${last} `));
+}
+
+/**
+ * The video's pictures a scene of a story is given: all of them, but for a
+ * picture of someone the cast names who is not in the scene.
+ *
+ * Handed to every scene, a picture of the mayor reached the scenes of the
+ * official alone, and H3 drew the official with the mayor's build and face,
+ * or put the mayor beside him. A picture kept for its clothes or its style,
+ * or one the cast gives no one, goes to every scene as before.
+ *
+ * `numbers` maps each video picture's number to the one it has in the scene,
+ * and a dropped one to 0, so the look's and the shot's labels can follow.
+ */
+export function picturesOf(
+  project: MusicVideoProject,
+  scene: ProjectScene,
+): { references: SceneReference[]; numbers: Map<number, number>; absent: string[] } {
+  const shared = videoReferences(project);
+  const numbers = new Map<number, number>();
+  const absent: string[] = [];
+  const references: SceneReference[] = [];
+  shared.forEach((reference, index) => {
+    const name = project.cast?.[String(index + 1)]?.trim();
+    const person = reference.keep === "everything" || reference.keep === "identity";
+    if (project.kind === "story" && person && name && !sceneNames(scene, name)) {
+      numbers.set(index + 1, 0);
+      absent.push(name);
+      return;
+    }
+    references.push(reference);
+    numbers.set(index + 1, references.length);
+  });
+  return { references, numbers, absent };
+}
+
+/**
+ * Whether a scene brings in someone the cast has a picture of who was not in
+ * the scene before. Such a scene cannot carry on from it: a scene that
+ * carries on is drawn from the last second of the one before, with no
+ * pictures, so the teleport story's mayor, walking onto the pad in a scene
+ * carried on from the official's arrival, would have been drawn from nothing.
+ */
+export function bringsInPictured(
+  cast: Cast | undefined,
+  before: Pick<ProjectScene, "place" | "happens" | "lines" | "shot"> | undefined,
+  scene: Pick<ProjectScene, "place" | "happens" | "lines" | "shot">,
+): boolean {
+  if (!before) return false;
+  return Object.values(cast ?? {}).some(
+    (name) => name.trim() && sceneNames(scene as ProjectScene, name) && !sceneNames(before as ProjectScene, name),
+  );
+}
+
+/**
+ * Text with each <Picture n> renumbered to the scene's own pictures. A label
+ * for a picture the scene does not have is left past the end, for
+ * `withoutMissingPictures` to take out.
+ */
+function renumberPictures(text: string, numbers: Map<number, number>, missing: number): string {
+  return text.replace(/<\s*picture\s+(\d+)\s*>/gi, (all, n: string) => {
+    const to = numbers.get(Number(n));
+    if (to === undefined) return all;
+    return `<Picture ${to === 0 ? missing : to}>`;
+  });
+}
+
+/**
+ * A voice's owner as a scene's director is told it. "The man in <Picture 1>"
+ * becomes "the mayor, the one in <Picture 1>" once the cast says who he is,
+ * with the picture's number in this scene — or just "the mayor" where his
+ * picture is not in it.
+ */
+function castOwner(owner: string, cast: Cast | undefined, numbers: Map<number, number> | undefined): string {
+  const picture = owner.match(/picture\s*(\d+)/i)?.[1];
+  const name = picture ? cast?.[picture]?.trim() : "";
+  if (!picture || !name) return numbers ? renumberPictures(owner, numbers, 0).replace(/\s*(?:in|from|of)\s+<Picture 0>/gi, "") : owner;
+  const here = numbers ? (numbers.get(Number(picture)) ?? Number(picture)) : Number(picture);
+  return here ? `${name}, the one in <Picture ${here}>` : name;
+}
+
+/**
+ * A story's look for one scene's pictures: the paragraphs about pictures it
+ * does not have taken out, the rest renumbered to its own, and each pictured
+ * person's paragraph opened with who they are in the story — "The mayor is the
+ * one in <Picture 1>." — so the scene's director binds the name the shot uses
+ * to the picture instead of guessing.
+ */
+function lookForPictures(look: string, numbers: Map<number, number>, cast: Cast | undefined): string {
+  const named = new Set<number>();
+  return lookParagraphs(look)
+    .filter((paragraph) =>
+      [...paragraph.matchAll(/<\s*picture\s+(\d+)\s*>/gi)].every((match) => numbers.get(Number(match[1])) !== 0),
+    )
+    .map((paragraph) => {
+      const picture = Number(paragraph.match(/<\s*picture\s+(\d+)\s*>/i)?.[1] ?? 0);
+      const name = cast?.[String(picture)]?.trim();
+      const renumbered = renumberPictures(paragraph, numbers, 0);
+      if (!picture || !name || named.has(picture)) return renumbered;
+      named.add(picture);
+      const who = `${name.charAt(0).toUpperCase()}${name.slice(1)}`;
+      return `${who} is the one in <Picture ${numbers.get(picture) ?? picture}>. ${renumbered}`;
+    })
+    .join("\n\n")
+    .trim();
 }
 
 /**
@@ -423,7 +591,7 @@ export function voicesOf(project: MusicVideoProject, scene: ProjectScene): Scene
   // Lines with no names on them: no telling whose, so every voice stays.
   if (speakers.length === 0) return videoVoices(project);
   return videoVoices(project).filter(
-    (voice) => !voice.owner || speakers.some((speaker) => voiceIsFor(voice, speaker)),
+    (voice) => !voice.owner || speakers.some((speaker) => voiceIsFor(voice, speaker, project.cast)),
   );
 }
 
@@ -434,12 +602,12 @@ export function voicesOf(project: MusicVideoProject, scene: ProjectScene): Scene
  * when someone has said; otherwise the first line's speaker, matched against
  * whose each voice is.
  */
-export function openerOf(scene: ProjectScene, voices: SceneVoice[]): VoiceOpener {
+export function openerOf(scene: ProjectScene, voices: SceneVoice[], cast?: Cast): VoiceOpener {
   if (scene.opener) return scene.opener;
   if (voices.length < 2) return "first";
   const name = sceneSpeakers(scene.lines)[0];
   if (!name) return "first";
-  return voiceIsFor(voices[1], name) && !voiceIsFor(voices[0], name) ? "second" : "first";
+  return voiceIsFor(voices[1], name, cast) && !voiceIsFor(voices[0], name, cast) ? "second" : "first";
 }
 
 /**
@@ -450,7 +618,7 @@ export function openerOf(scene: ProjectScene, voices: SceneVoice[]): VoiceOpener
 export function sceneHasReferences(project: MusicVideoProject, scene: ProjectScene): boolean {
   if (project.kind !== "story") return true;
   return (
-    (scene.references ?? videoReferences(project)).length > 0 ||
+    (scene.references ?? picturesOf(project, scene).references).length > 0 ||
     voicesOf(project, scene).length > 0
   );
 }
@@ -617,6 +785,8 @@ export function sceneLine(scene: SceneWindow): string {
 export interface Plan {
   look: string;
   concept: string;
+  /** Who each picture of a person is, for a story. Empty where the planner said nothing. */
+  cast: Cast;
   /** One per scene, in order; blank where the reply had nothing for it. */
   outline: OutlineScene[];
   /**
@@ -650,14 +820,17 @@ export function parsePlan(reply: string, count: number): Plan {
   let entries: Record<string, unknown>[] = [];
   let look = "";
   let concept = "";
+  let cast: Cast = {};
   if (start !== -1 && end > start) {
     const body = reply.slice(start, end + 1).replace(/,\s*([}\]])/g, "$1");
     try {
       const parsed = JSON.parse(body) as {
         look?: unknown;
         concept?: unknown;
+        cast?: unknown;
         scenes?: Array<Record<string, unknown> | string>;
       };
+      cast = readCast(parsed.cast);
       entries = (parsed.scenes ?? []).map((scene) =>
         typeof scene === "string" ? { shot: scene } : (scene ?? {}),
       );
@@ -667,6 +840,18 @@ export function parsePlan(reply: string, count: number): Plan {
       entries = readEntries(body);
       look = stringField(body, "look");
       concept = stringField(body, "concept");
+      const object = body.match(/"cast"\s*:\s*(\{[^{}]*\}|\[[^\[\]]*\])/)?.[1];
+      if (object) {
+        try {
+          cast = readCast(JSON.parse(object));
+        } catch {
+          cast = readCast(
+            Object.fromEntries(
+              [...object.matchAll(/"([^"]*)"\s*:\s*"((?:[^"\\]|\\.)*)"/g)].map((pair) => [pair[1], unescapeJson(pair[2])]),
+            ),
+          );
+        }
+      }
     }
   }
   if (entries.length === 0) {
@@ -689,6 +874,7 @@ export function parsePlan(reply: string, count: number): Plan {
   return {
     look,
     concept,
+    cast,
     outline: Array.from(placed, (entry) => ({
       part: text(entry?.part),
       sings: entry?.sings === true,
@@ -700,6 +886,33 @@ export function parsePlan(reply: string, count: number): Plan {
     })),
     shots: Array.from(placed, (entry) => text(entry?.shot)),
   };
+}
+
+/**
+ * The planner's "cast", in whichever shape it came: {"1": "the mayor"} as
+ * asked, keyed "<Picture 1>" or "Picture 1", or a list of {picture, name}.
+ * A name that is only a picture label, or says nobody, is no name.
+ */
+export function readCast(raw: unknown): Cast {
+  const cast: Cast = {};
+  const put = (key: unknown, value: unknown) => {
+    const picture = String(key ?? "").match(/\d+/)?.[0];
+    const name = typeof value === "string" ? value.replace(/<[^>]*>/g, "").trim().replace(/[.,;:]+$/, "") : "";
+    if (!picture || Number(picture) < 1 || !name || /^(none|nobody|no one|n\/a|null|-)$/i.test(name)) return;
+    cast[String(Number(picture))] = name;
+  };
+  if (Array.isArray(raw)) {
+    raw.forEach((entry, index) => {
+      if (typeof entry === "string") put(index + 1, entry);
+      else if (entry && typeof entry === "object") {
+        const record = entry as Record<string, unknown>;
+        put(record.picture ?? index + 1, record.name ?? record.who ?? record.is);
+      }
+    });
+  } else if (raw && typeof raw === "object") {
+    for (const [key, value] of Object.entries(raw as Record<string, unknown>)) put(key, value);
+  }
+  return cast;
 }
 
 /**
@@ -782,6 +995,7 @@ export function shotRequest(
       : {}),
     concept: project.concept ?? "",
     ...(project.kind === "story" && project.look?.trim() ? { look: project.look.trim() } : {}),
+    ...(project.kind === "story" && project.cast && Object.keys(project.cast).length > 0 ? { cast: project.cast } : {}),
     scenes: project.scenes.map((scene, index) => ({
       part: scene.part ?? "",
       sings: scene.sings === true,
@@ -851,19 +1065,32 @@ export function sceneValues(
   const seed = Number(project.values.seed ?? -1);
   const idea = String(project.values.prompt ?? "").trim();
   const whole = keepsVideoLook(project, scene) ? (project.look?.trim() ?? "") : "";
+  // A story's scene without pictures of its own is given only the video's
+  // pictures of the people in it, renumbered. See picturesOf.
+  const cast =
+    project.kind === "story" && !scene.references ? picturesOf(project, scene) : undefined;
   const look =
     project.kind === "story"
-      ? lookForScene(whole, [scene.place, scene.happens, scene.lines, scene.shot].join(" "))
+      ? lookForPictures(
+          lookForScene(whole, [scene.place, scene.happens, scene.lines, scene.shot].join(" ")),
+          cast?.numbers ?? new Map(),
+          cast ? project.cast : undefined,
+        )
       : whole;
   const lookNote = look
     ? `\n\n(How ${project.kind === "story" ? "the people and things in this scene look, the same in every scene of the video" : "they look, in this scene and every other one in the video"}: ${look} — use these words as the observed detail in each subject's definition, and describe them no other way. They outrank anything below about anyone's appearance or how the video is rendered.)`
     : "";
-  const own = scene.references ? referenceValues(scene.references, MUSIC_VIDEO_PICTURES) : {};
+  const own = scene.references
+    ? referenceValues(scene.references, MUSIC_VIDEO_PICTURES)
+    : cast
+      ? referenceValues(cast.references, MUSIC_VIDEO_PICTURES)
+      : {};
   const pictures = leadingReferences({ ...values, ...own }, MUSIC_VIDEO_PICTURES);
   // A story's lines go through the Lines box, and the shot points at them
   // rather than quoting them. See withLineTokens.
   const script = project.kind === "story" && linesBox ? sceneScript(scene.lines) : "";
-  const shot = `${withLineTokens(withoutMissingPictures(scene.shot ?? "", pictures), script)}${lookNote}`;
+  const renumbered = cast ? renumberPictures(scene.shot ?? "", cast.numbers, MUSIC_VIDEO_PICTURES + 1) : (scene.shot ?? "");
+  const shot = `${withLineTokens(withoutMissingPictures(renumbered, pictures), script)}${lookNote}`;
   const background = (noun: string, note = "") => {
     if (!idea) return `${shot}${note ? `\n\n(${note.trim()})` : ""}`;
     const framed = (about: string) =>
@@ -878,7 +1105,12 @@ export function sceneValues(
   const sceneSeed = seed >= 0 ? seed + index : -1;
 
   if (project.kind === "story") {
-    const voices = voicesOf(project, scene);
+    // Each voice's owner as the scene's director is told it: by the cast's
+    // name where it points at a picture, with that picture's number here.
+    const voices = voicesOf(project, scene).map((voice) => ({
+      ...voice,
+      owner: castOwner(voice.owner, project.cast, cast?.numbers),
+    }));
     // The outline's place, word for word, after the shot: each scene's
     // writer and director re-lit it for themselves, and one interview area
     // came back under four different lights in four scenes.
@@ -888,7 +1120,7 @@ export function sceneValues(
     return {
       ...values,
       ...own,
-      ...voiceValues(voices, openerOf(scene, voices)),
+      ...voiceValues(voices, openerOf(scene, voices, project.cast)),
       [SCRIPT_PARAM]: script,
       // Its own length, made whole: the join keeps every frame of it.
       duration: renderSeconds(scene),
@@ -1084,6 +1316,7 @@ export function composeLook(
   values: Record<string, ParamValue>,
   pictures: number,
   story = false,
+  who: Cast = {},
 ): string {
   const filled = leadingReferences(values, pictures);
   let releases = false;
@@ -1101,7 +1334,7 @@ export function composeLook(
     .join("\n\n")
     .trim();
   if (!story) return [described, releases ? planned.trim() : ""].filter(Boolean).join("\n\n");
-  return [described, withoutPictured(storyLook(planned, values, filled), described, values)]
+  return [described, withoutPictured(storyLook(planned, values, filled), described, values, who)]
     .filter(Boolean)
     .join("\n\n");
 }
@@ -1142,8 +1375,22 @@ function storyLook(planned: string, values: Record<string, ParamValue>, filled: 
  * "The driver in <Picture 1>" says who the picture holds; a planner paragraph
  * whose name ends in the same word is the same person, and the picture wins.
  */
-function withoutPictured(planned: string, described: string, values: Record<string, ParamValue>): string {
+function withoutPictured(
+  planned: string,
+  described: string,
+  values: Record<string, ParamValue>,
+  cast: Cast,
+): string {
   const pictured = new Set<string>();
+  // And by the name the cast gives the picture: the planner described "the
+  // mayor" as grey-haired and 65, and his picture is of a bearded man with
+  // brown hair. See Cast.
+  for (const [picture, name] of Object.entries(cast)) {
+    const keep = referenceKeep(values, Number(picture));
+    if (keep !== "everything" || Number(picture) > leadingReferences(values, MUSIC_VIDEO_PICTURES)) continue;
+    const head = name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").at(-1);
+    if (head) pictured.add(head);
+  }
   for (const match of described.matchAll(/(?:^|\n)\s*the\s+([^\n:<]{1,40}?)\s+(?:in|from|of)\s+<\s*picture\s+(\d+)\s*>/gi)) {
     const keep = referenceKeep(values, Number(match[2]));
     if (keep === "identity" || keep === "costume" || keep === "style") continue;

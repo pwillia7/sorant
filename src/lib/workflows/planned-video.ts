@@ -108,7 +108,7 @@ ${lines.join("\n")}` : "";
  *
  * A style picture is named but not shown: see `shownToPlanner`.
  */
-export function picturesBlock(values: Record<string, ParamValue>): string {
+export function picturesBlock(values: Record<string, ParamValue>, cast = false): string {
   const filled = leadingReferences(values, REF_NODES.length);
   if (filled === 0) return "";
   const shown = shownToPlanner(values);
@@ -135,7 +135,11 @@ export function picturesBlock(values: Record<string, ParamValue>): string {
       ? `${labels(styles)}, which you are not shown, ${styles.length > 1 ? "set" : "sets"} only the style every scene is drawn in. That is written up separately and handled for you: never mention ${styles.length > 1 ? "them" : "it"}, and do not describe how the footage looks.`
       : "";
   return [
-    `THE PICTURES\n\nEvery scene is given these same pictures.${order}`,
+    `THE PICTURES\n\n${
+      cast
+        ? "Every scene is given these same pictures, but for a picture of someone in the story, which only the scenes they are in are given (see THE CAST)."
+        : "Every scene is given these same pictures."
+    }${order}`,
     lines.join("\n"),
     style,
     shown.length > 0
@@ -260,6 +264,8 @@ export interface PlannedVideoSpec {
   noun: string;
   /** The planner's blocks between the pictures and the scene list. */
   blocks: Block[];
+  /** Whether a picture of someone goes only to the scenes they are in: a story's, with its cast. */
+  cast?: boolean;
   /** One scene's shot writer's instruction, from the outline. */
   shotSystem: (outline: ShotRequest, index: number, values: Record<string, ParamValue>) => string;
   /** Said when a run arrives before there is a scene list, and on which control. */
@@ -324,7 +330,7 @@ export function plannedVideo(spec: PlannedVideoSpec) {
   const director: ParamTarget = directorTarget(
     ids,
     spec.planner,
-    [picturesBlock, ...spec.blocks, scenesBlock, revisionBlock],
+    [(values) => picturesBlock(values, spec.cast), ...spec.blocks, scenesBlock, revisionBlock],
     // No length block: the planner is not writing one clip of a known length.
     () => "",
   );
