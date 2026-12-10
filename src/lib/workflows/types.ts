@@ -259,6 +259,10 @@ export interface NumberParam extends ParamBase {
   step?: number;
   /** Rendered after the value, e.g. "px" or "frames". */
   unit?: string;
+  /** Shown in place of the value when it is 0, for a slider whose 0 means "not set": "Director decides". */
+  zeroLabel?: string;
+  /** Show a value in seconds as minutes and seconds, "2:30", in place of the number and its unit. */
+  clock?: boolean;
 }
 
 export interface SelectParam extends ParamBase {

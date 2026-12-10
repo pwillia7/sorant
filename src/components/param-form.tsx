@@ -323,10 +323,16 @@ export function Control({
           error={error}
           trailing={
             <span className="font-mono text-[12px] tabular-nums text-fg-muted">
-              {current}
-              {param.unit ? (
-                <span className="ml-1 text-fg-subtle">{param.unit}</span>
-              ) : null}
+              {current === 0 && param.zeroLabel ? (
+                param.zeroLabel
+              ) : param.clock ? (
+                `${Math.floor(current / 60)}:${String(current % 60).padStart(2, "0")}`
+              ) : (
+                <>
+                  {current}
+                  {param.unit ? <span className="ml-1 text-fg-subtle">{param.unit}</span> : null}
+                </>
+              )}
             </span>
           }
         >

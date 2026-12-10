@@ -520,7 +520,7 @@ export function storySceneList(
   const scale = !chooseCount
     ? ""
     : target !== null
-      ? ` The user chose its length: about ${target} seconds in all, which is ${target <= STORY_SCENE_SECONDS.max ? "one or two scenes" : `about ${storySceneCount(target, lengths)} scenes`} at the lengths below, so plan that many — the scenes' seconds add up to about ${target}. Tell the story at that size. When the idea names fewer places and times than that, a longer telling shows more of it: what happens before, between and after the parts the idea names, each a moment of its own — never the same moments held longer, since time with nothing in it comes out as people frozen in place. When it names more than fits, keep the moments it cannot do without and leave the rest out.`
+      ? ` The user chose its length: about ${target} seconds in all, which is ${target <= STORY_SCENE_SECONDS.max ? "one or two scenes" : `about ${storySceneCount(target, lengths)} scenes`} at the lengths below, so plan that many — the last scene's number is about ${storySceneCount(target, lengths)}, and the scenes' seconds add up to about ${target}. Write every one of them in full: do not stop early or summarise the rest. Tell the story at that size. When the idea names fewer places and times than that, a longer telling shows more of it: what happens before, between and after the parts the idea names, each a moment of its own — never the same moments held longer, since time with nothing in it comes out as people frozen in place. When the idea is small for the length, grow it the way a writer turns a sketch into a short film: new complications, new people and new places that follow from it, building to an ending. Never repeat a beat with small variations, loop the same exchange, or hold on an empty place to fill the time. When it names more than fits, keep the moments it cannot do without and leave the rest out.`
       : ` Tell the idea at the size it is. A single joke or one moment is a few seconds; a story that moves through several places, or across days or years, needs a moment for each part of it — the planning, the break-in and the getaway; the childhood, the leaving and the coming back. Never drop or squeeze together a part the idea names to keep the video short, and never add a scene that only repeats another or fills time.`;
   const moments = `Work the number out before you write any scene. In "moments", list each place and time the ${target !== null ? "telling" : "story"} happens in, in order, as a short phrase: "the garage, at dusk", "the museum gallery, that night", "the garage, the next morning". A new place, or a jump in time, is a new moment. The same place a minute later is the same moment, and so is a reveal, a reaction or a turn to someone else there: those are "Cut to:" shots inside its scene, and a scene can hold up to ${MAX_SHOTS_PER_SCENE} of them. Then each moment is one scene, unless what happens in it needs longer than the longest a scene may be: then it is as many scenes as it takes, each carrying on from the one before. Split a moment for no other reason, and never put two moments in one scene. A story that stays in one place and moment is one scene — a single take with its cuts — and that is the best way to tell it, since a single take keeps the room, the light and the people exactly the same.`;
   const scenes = chooseCount && oneTake
@@ -568,14 +568,28 @@ ${order}`;
  */
 export function storyIdea(idea: string, target: number | null, lengths: SceneLengths): string {
   if (target === null) return idea;
-  const length = target >= 60 && target % 60 === 0 ? `${target / 60}-minute` : `${target}-second`;
+  const minutes = Math.floor(target / 60);
+  const seconds = target % 60;
+  const length =
+    minutes === 0
+      ? `${seconds}-second`
+      : seconds === 0
+        ? `${minutes}-minute`
+        : `${minutes}-minute ${seconds}-second`;
   // One number, at scenes of middling length. Given a range, the planner took
   // its bottom and made each scene eight seconds or so, not the longest:
   // "about 60 seconds, 6 to 12 scenes" came back at six scenes and 37 to 53
   // seconds, every time.
   const scenes = storySceneCount(target, lengths);
+  // And for many, the last one's number: asked for "about 80 scenes", five
+  // plans in eight stopped at 11 to 20, each a whole, closed reply. Naming the
+  // last scene's number is what held the music video's count (ba383a3).
   const told =
-    target <= STORY_SCENE_SECONDS.max ? "in one or two scenes" : `in about ${scenes} scenes`;
+    target <= STORY_SCENE_SECONDS.max
+      ? "in one or two scenes"
+      : scenes > 12
+        ? `in about ${scenes} scenes, numbered 1 to about ${scenes}`
+        : `in about ${scenes} scenes`;
   return `A ${length} video, ${told}. ${idea}`;
 }
 

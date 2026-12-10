@@ -158,19 +158,18 @@ export type PlannedKind = "music" | "story";
 export const CHOOSE_SCENE_COUNT_PARAM = "choose_scene_count";
 
 /**
- * The multi-scene Length setting, for a director picking the count: about how
- * long the whole video runs, in seconds, or "director" for as long as the
- * idea needs.
+ * The multi-scene Length slider, for a director picking the count: about how
+ * long the whole video runs, in seconds, or 0 for as long as the idea needs.
  *
  * Without it the director had no scale to work to, and every idea came out
  * the same size: on a 2026-12-10 run of eight ideas, a one-room gag got one
  * scene and everything else three to six and about thirty seconds — a
  * lifetime in a lighthouse included, which lost most of its story to fit.
  */
-export const STORY_LENGTH_PARAM = "video_length";
+export const STORY_LENGTH_PARAM = "video_seconds";
 
-/** The Length setting's choices, in seconds; "director" is no target. */
-export const STORY_LENGTH_CHOICES = ["15", "30", "60", "120"] as const;
+/** The Length slider's top, in seconds: ten minutes, about eighty scenes. */
+export const STORY_LENGTH_MAX = 600;
 
 /**
  * About how long a multi-scene video should run, in seconds, or null for the
@@ -199,9 +198,10 @@ export function storySceneRange(seconds: number, lengths: SceneLengths): { min: 
 /**
  * The most scenes a multi-scene video may have: the Scenes slider's top, and
  * the ceiling on a plan whose director picked the count, since the project
- * holds a placeholder for each scene the plan could fill.
+ * holds a placeholder for each scene the plan could fill. Room for the Length
+ * slider's ten minutes at the shortest scenes.
  */
-export const MAX_STORY_SCENES = 40;
+export const MAX_STORY_SCENES = 120;
 
 /**
  * How long a multi-scene video's scene may be: H3's trained range, about 5 to

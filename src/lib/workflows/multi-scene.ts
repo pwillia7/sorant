@@ -9,12 +9,15 @@ import {
   lastBeat,
   sceneJoins,
   SCENES_HEADING,
-  STORY_LENGTH_CHOICES,
+  STORY_LENGTH_MAX,
   STORY_LENGTH_PARAM,
+  storyLengths,
+  storyTargetSeconds,
   STORY_SCENE_SECONDS,
   type ShotRequest,
 } from "@/lib/music-video/scenes";
-import { picturesBlock, plannedVideo } from "./planned-video";
+import { storySceneCount } from "@/lib/music-video/project";
+import { DIRECTOR_NODE, picturesBlock, plannedVideo } from "./planned-video";
 import type { ParamDef, ParamValue, WorkflowDef } from "./types";
 
 /**
@@ -367,20 +370,14 @@ const params: ParamDef[] = [
   {
     id: STORY_LENGTH_PARAM,
     label: "Length",
-    type: "select",
-    default: "director",
-    options: [
-      {
-        value: "director",
-        label: "Director decides",
-        help: "As long as the idea needs: one scene for a single moment, a scene for each place and time a longer story moves through.",
-      },
-      { value: STORY_LENGTH_CHOICES[0], label: "About 15 seconds", help: "One scene, or two or three short ones." },
-      { value: STORY_LENGTH_CHOICES[1], label: "About 30 seconds" },
-      { value: STORY_LENGTH_CHOICES[2], label: "About 1 minute" },
-      { value: STORY_LENGTH_CHOICES[3], label: "About 2 minutes", help: "Many scenes, and a long render." },
-    ],
-    help: "About how long the whole video runs. The director tells the story at that size — a longer video shows more of it, not the same scenes held longer — and picks the number of scenes to match. A length written in the idea (\"a 45-second video\") wins over this.",
+    type: "slider",
+    default: 0,
+    min: 0,
+    max: STORY_LENGTH_MAX,
+    step: 15,
+    zeroLabel: "Director decides",
+    clock: true,
+    help: "About how long the whole video runs, up to 10 minutes. All the way left, the director decides from the idea: one scene for a single moment, a scene for each place and time a longer story moves through. Set, the director tells the story at that size — a longer video shows more of it, not the same scenes held longer — and picks the number of scenes to match: about one for every 7 seconds at the scene lengths below. Each scene is its own render, so a 10-minute video is around 80 renders. A length written in the idea (\"a 45-second video\") wins over this.",
     group: "Video",
     // The count the user sets is the size of the video already.
     hiddenBy: { param: CHOOSE_SCENE_COUNT_PARAM, is: false },
@@ -523,6 +520,15 @@ export const multiScene: WorkflowDef = {
       },
     },
     {
+      name: "ten minutes, with the plan's ceiling raised",
+      values: {
+        prompt: "x",
+        scene_list: `${SCENES_HEADING}\nThe video has as many scenes as its story needs.`,
+        [CHOOSE_SCENE_COUNT_PARAM]: true,
+        [STORY_LENGTH_PARAM]: STORY_LENGTH_MAX,
+      },
+    },
+    {
       name: "no dialogue",
       values: { prompt: "x", scene_list: `${SCENES_HEADING}\n6`, [DIALOGUE_PARAM]: false },
     },
@@ -601,5 +607,16 @@ export const multiScene: WorkflowDef = {
     },
   ],
 
-  finalize: planned.finalize,
+  finalize: (graph, values) => {
+    planned.finalize(graph, values);
+    // A long video's plan is a long reply: about 150 tokens a scene, and the
+    // director may go some way past the count it is given. Ten minutes is
+    // about eighty scenes, past the plan's usual ceiling; a short one keeps it.
+    const plan = graph[DIRECTOR_NODE];
+    const target = storyTargetSeconds(values);
+    if (plan && target !== null) {
+      const scenes = storySceneCount(target, storyLengths(values, MAX_STORY_SCENES));
+      plan.inputs.max_tokens = Math.max(Number(plan.inputs.max_tokens) || 0, Math.ceil(scenes * 1.5) * 200 + 3000);
+    }
+  },
 };

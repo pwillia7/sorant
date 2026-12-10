@@ -69,11 +69,11 @@ export function runSummary(
     const chosen = workflow.params.find((param) => param.id === "choose_scene_count");
     const choosing = chosen && (values.choose_scene_count ?? ("default" in chosen ? chosen.default : false)) === true;
     // And with a Length chosen, the length is what the user picked.
-    const length = number("video_length");
+    const length = number("video_seconds");
     parts.push(
       choosing
-        ? length !== undefined
-          ? `about ${length < 60 ? `${length} s` : `${length / 60} min`}`
+        ? length
+          ? `about ${length < 60 ? `${length} s` : `${Math.floor(length / 60)}:${String(length % 60).padStart(2, "0")} min`}`
           : "director picks scenes"
         : sceneCount === 1
           ? "1 scene"
