@@ -315,6 +315,12 @@ export interface ImageParam extends ParamBase {
    * apiece was most of a screen for slots most runs leave empty.
    */
   compact?: boolean;
+  /**
+   * Offered as an Image Edit of another picture in the form while this one is
+   * empty: a button that runs the edit on that picture and fills this slot —
+   * Character swap's back view, made from the character's own picture.
+   */
+  madeFrom?: { param: string; button: string; instruction: string };
 }
 
 /**

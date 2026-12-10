@@ -80,6 +80,8 @@ import { finalizeVoice, VOICE_NODE_IDS, VOICE_PLAN_PARAM, VOICE_REFERENCE_PARAM,
 
 const VIDEO_PARAM = "source_video";
 const IMAGE_PARAM = "character_image";
+/** The character from behind, as <Picture 2>. Optional. See `BACK_VIEW`. */
+const BACK_PARAM = "character_back_image";
 const CLIP_SECONDS_PARAM = "clip_seconds";
 const KEEP_SOUND_PARAM = "keep_sound";
 const MEGAPIXELS_PARAM = "megapixels";
@@ -201,11 +203,32 @@ export function swapPrompt(values: Record<string, ParamValue>): string {
       ? "Follow each source performance's pose, gaze, expression and movement."
       : "Follow the source performance's pose, gaze, expression and movement.",
     everyone ? "Preserve the scene." : "Preserve the scene and the other people.",
+    String(values[BACK_PARAM] ?? "").trim() ? BACK_VIEW : "",
     extra,
   ]
     .filter(Boolean)
     .join(" ");
 }
+
+/**
+ * What the prompt says when the character is also given from behind.
+ *
+ * Inside the mask the swap starts from noise, so which way the person faces
+ * is only what <Video 1> and the prompt say — and a front-facing picture and
+ * "keep the reference character's face" pull a face round to the camera. On a
+ * back-to-camera shot of the 2026-12-10 test clip the swap faced the camera
+ * for the whole window. This sentence alone fixed one seed in two; a back
+ * view alone, neither; the two together kept the back turned in four runs of
+ * four (one opened facing the camera for half a second, then turned). Naming
+ * the plain back of the clothes is for the front print, which the model
+ * otherwise copies onto the back.
+ */
+const BACK_VIEW =
+  "<Picture 2> shows the same character from behind. Keep the direction the source person faces: where they have their back to the camera, the character does too, seen from behind as in <Picture 2> — the back of the head and the plain back of the clothes, with no face and nothing from the front of the clothes.";
+
+/** The Image Edit that makes the back view from the character's picture. */
+const BACK_VIEW_EDIT =
+  "Show this same person from directly behind, wearing exactly the same clothes, hat and accessories, worn the same way: the back of the head and hair, and the back of every garment. Anything printed on the front of the clothes does not show from behind. Same plain background, same framing, same lighting.";
 
 /**
  * Up to how many matches SAM3 Detect returns. Core's SAM3 text encoder keeps
@@ -358,6 +381,11 @@ const graph: ComfyGraph = {
     inputs: { image: "" },
     _meta: { title: "Load Image (character)" },
   },
+  reference_back: {
+    class_type: "LoadImage",
+    inputs: { image: "" },
+    _meta: { title: "Load Image (character from behind)" },
+  },
   sam: {
     class_type: "CheckpointLoaderSimple",
     inputs: { ckpt_name: SAM_MODEL },
@@ -498,6 +526,8 @@ const graph: ComfyGraph = {
       ref_image_size: "max",
       "ref_videos.ref_video_0": ["window", 5],
       "ref_images.ref_image_0": ["reference", 0],
+      // The character from behind. Taken out by finalize when there is none.
+      "ref_images.ref_image_1": ["reference_back", 0],
       vae: ["video_vae", 0],
       audio_vae: ["audio_vae", 0],
       "ref_audios.ref_audio_0": ["window", 6],
@@ -973,6 +1003,17 @@ export const swapParams: ParamDef[] = [
     targets: [{ node: "reference", input: "image" }],
   },
   {
+    id: BACK_PARAM,
+    label: "From behind",
+    type: "image",
+    default: "",
+    compact: true,
+    madeFrom: { param: IMAGE_PARAM, button: "Make one from the Character picture", instruction: BACK_VIEW_EDIT },
+    help: "Optional, for a clip where they turn their back to the camera. Without it the swap often turns them round to face the camera. The same character from behind, in the same clothes — Make one draws it from the Character picture in about half a minute. Check it: the back of the clothes should be plain where only the front has a print.",
+    group: "Source",
+    targets: [{ node: "reference_back", input: "image" }, promptTarget],
+  },
+  {
     id: "prompt",
     label: "Who to replace in the clip",
     type: "text",
@@ -1224,6 +1265,10 @@ export const minimaxH3Swap: WorkflowDef = {
   optionalNodes: VOICE_NODE_IDS,
   optionalNodesFor: "Change the voice too",
   finalize(graph, values) {
+    if (!String(values[BACK_PARAM] ?? "").trim()) {
+      delete graph.reference_back;
+      delete graph.reference_conditioning.inputs["ref_images.ref_image_1"];
+    }
     const segment = segmentOf(values);
     if (segment && values[PASS_THROUGH_PARAM] === "1") {
       graph.prepare.inputs.duration_seconds = segmentSeconds(segment);
@@ -1294,6 +1339,10 @@ export const minimaxH3Swap: WorkflowDef = {
     {
       name: "the clip's own sound",
       values: { [VIDEO_PARAM]: "clip.mp4", [IMAGE_PARAM]: "c.png", character: "a knight" },
+    },
+    {
+      name: "with the character from behind",
+      values: { [VIDEO_PARAM]: "clip.mp4", [IMAGE_PARAM]: "c.png", [BACK_PARAM]: "b.png", character: "a knight" },
     },
     {
       name: "0.75 MP, scaled from the 1 MP budget",

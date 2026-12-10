@@ -9,6 +9,7 @@ import { MaskCheck } from "@/components/ui/mask-check";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { ImageUpload } from "@/components/ui/image-upload";
+import { MadeFrom } from "@/components/ui/image-made-from";
 import {
   NumberInput,
   Select,
@@ -445,6 +446,15 @@ export function Control({
             disabled={readOnly}
             describedBy={describedBy}
           />
+          {param.madeFrom && !value ? (
+            <MadeFrom
+              source={String(values?.[param.madeFrom.param] ?? "")}
+              button={param.madeFrom.button}
+              instruction={param.madeFrom.instruction}
+              disabled={readOnly}
+              onMade={(ref) => onChange(param.id, ref)}
+            />
+          ) : null}
         </Field>
       );
 
