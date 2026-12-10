@@ -38,6 +38,7 @@ import {
   sceneValues,
   shotRequest,
   storySceneList,
+  storyIdea,
   type MusicVideoProject,
   type ProjectScene,
   type SceneReference,
@@ -53,7 +54,7 @@ import {
   CHOOSE_SCENE_COUNT_PARAM,
   MAX_STORY_SCENES,
   plannedStorySeconds,
-  requestedSeconds,
+  storyTargetSeconds,
   PLAN_BRIEF,
   sceneJoins,
   sceneLengths,
@@ -559,7 +560,9 @@ export function useMusicVideo({
               seconds: plannedStorySeconds(
                 plan.outline[index],
                 lengths,
-                requestedSeconds(String(project.values.prompt ?? "")) !== null,
+                // A length asked for, in the idea or the Length setting, is
+                // what the planner's lengths were chosen to fill.
+                storyTargetSeconds(project.values) !== null,
               ),
             }
           : {}),
@@ -937,12 +940,20 @@ export function useMusicVideo({
         values: { ...values, [CHOOSE_SCENE_COUNT_PARAM]: choosing },
         scenes: windows.map((window) => ({ ...window, shot: "" })),
       };
+      const idea = String(values.prompt ?? "").trim() || "A short story told in a few scenes.";
+      // The length the user chose, said at the head of the idea the planner
+      // reads (see storyIdea) — unless that would take the idea over its
+      // limit, when the scene list's word on it has to do.
+      const target = choosing ? storyTargetSeconds(values) : null;
+      const sized = storyIdea(idea, target, lengths);
+      const limit = workflow.params.find((param) => param.id === "prompt" && "maxLength" in param);
+      const fits = !limit || !("maxLength" in limit) || !limit.maxLength || sized.length <= limit.maxLength;
       const promptId = await jobs.submit(
         workflow,
         {
           ...values,
-          prompt: String(values.prompt ?? "").trim() || "A short story told in a few scenes.",
-          scene_list: storySceneList(count, lengths, choosing, sceneJoins(values) === "continuous"),
+          prompt: fits ? sized : idea,
+          scene_list: storySceneList(count, lengths, choosing, sceneJoins(values) === "continuous", target),
         },
         {
           localDirector: modes.localDirector,

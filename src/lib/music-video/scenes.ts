@@ -158,6 +158,45 @@ export type PlannedKind = "music" | "story";
 export const CHOOSE_SCENE_COUNT_PARAM = "choose_scene_count";
 
 /**
+ * The multi-scene Length setting, for a director picking the count: about how
+ * long the whole video runs, in seconds, or "director" for as long as the
+ * idea needs.
+ *
+ * Without it the director had no scale to work to, and every idea came out
+ * the same size: on a 2026-12-10 run of eight ideas, a one-room gag got one
+ * scene and everything else three to six and about thirty seconds — a
+ * lifetime in a lighthouse included, which lost most of its story to fit.
+ */
+export const STORY_LENGTH_PARAM = "video_length";
+
+/** The Length setting's choices, in seconds; "director" is no target. */
+export const STORY_LENGTH_CHOICES = ["15", "30", "60", "120"] as const;
+
+/**
+ * About how long a multi-scene video should run, in seconds, or null for the
+ * director's own measure: a length written into the idea ("a 45-second
+ * video") first, since it is the more particular ask, then the Length setting.
+ */
+export function storyTargetSeconds(values: Record<string, unknown>): number | null {
+  const asked = requestedSeconds(typeof values.prompt === "string" ? values.prompt : undefined);
+  if (asked !== null) return asked;
+  const chosen = Number(values[STORY_LENGTH_PARAM]);
+  return Number.isFinite(chosen) && chosen > 0 ? chosen : null;
+}
+
+/**
+ * How many scenes a video of about `seconds` takes at the allowed scene
+ * lengths: the fewest when every scene runs the longest, the most when every
+ * one runs the shortest. A video that fits one scene's longest take may be
+ * one scene, whatever the Longest scene slider says (see storyLengths).
+ */
+export function storySceneRange(seconds: number, lengths: SceneLengths): { min: number; max: number } {
+  const min = seconds <= STORY_SCENE_SECONDS.max ? 1 : Math.ceil(seconds / lengths.max);
+  const max = Math.max(min, Math.floor(seconds / lengths.min));
+  return { min: Math.min(min, MAX_STORY_SCENES), max: Math.min(max, MAX_STORY_SCENES) };
+}
+
+/**
  * The most scenes a multi-scene video may have: the Scenes slider's top, and
  * the ceiling on a plan whose director picked the count, since the project
  * holds a placeholder for each scene the plan could fill.

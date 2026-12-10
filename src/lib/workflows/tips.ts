@@ -446,7 +446,7 @@ export const WORKFLOW_TIPS: Record<string, WorkflowTips> = {
   "multi-scene": {
     quickStart: [
       "In the prompt bar, tell the story in a sentence or a paragraph.",
-      "Choose how many Scenes (each 4–15 seconds), and whether anyone speaks (Dialogue).",
+      "Choose a Length (or let the director decide from the story), and whether anyone speaks (Dialogue). Switch off Director picks the number of scenes to set the count yourself.",
       "Add a picture for each character who should look the same throughout, and a voice recording for anyone who should sound the same.",
       "Press Plan the video, read and edit the scenes and lines, then render. Any scene can be redone; the scenes are joined into one video at the end.",
     ],

@@ -68,8 +68,16 @@ export function runSummary(
     // With the director choosing, the slider is hidden and plays no part.
     const chosen = workflow.params.find((param) => param.id === "choose_scene_count");
     const choosing = chosen && (values.choose_scene_count ?? ("default" in chosen ? chosen.default : false)) === true;
+    // And with a Length chosen, the length is what the user picked.
+    const length = number("video_length");
     parts.push(
-      choosing ? "director picks scenes" : sceneCount === 1 ? "1 scene" : `${sceneCount} scenes`,
+      choosing
+        ? length !== undefined
+          ? `about ${length < 60 ? `${length} s` : `${length / 60} min`}`
+          : "director picks scenes"
+        : sceneCount === 1
+          ? "1 scene"
+          : `${sceneCount} scenes`,
     );
   }
   const duration = number("duration");
