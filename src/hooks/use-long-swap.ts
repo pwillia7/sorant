@@ -30,7 +30,7 @@ import {
   SUBJECT_MASK_PARAM,
 } from "@/lib/workflows/subject-box";
 import { defaultValuesFor, type ParamValue, type WorkflowSummary } from "@/lib/workflows/types";
-import { BACK_PARAM, VOICE_ON_PARAM } from "@/lib/workflows/minimax-h3-swap";
+import { BACK_PARAM, FROM_BEHIND_PARAM, VOICE_ON_PARAM } from "@/lib/workflows/minimax-h3-swap";
 import { AUDIO_ONLY_PARAM } from "@/lib/workflows/voice-swap";
 
 /**
@@ -91,9 +91,10 @@ import { AUDIO_ONLY_PARAM } from "@/lib/workflows/voice-swap";
  * **Which way they face.** The form's From behind picture goes to every
  * segment; it does no harm where the person faces the camera (tested
  * 2026-12-10), so nothing needs to know which way they face. A redo can say it
- * for its segment (`facing`): away from the camera sends the back view — the
- * form's, or one added on the redo (`backImage`) when the form had none — and
- * toward the camera leaves it out.
+ * for its segment (`facing`): away from the camera sends the back view as the
+ * only picture — the form's, or one added on the redo (`backImage`) when the
+ * form had none — since with the front one in too the segment's first frames
+ * faced the camera; toward the camera leaves the back view out.
  *
  * **Cuts added on a redo.** Where SAM picks the wrong person or loses them
  * part-way through a segment, a redo can cut it in two (`splitSegment`) and
@@ -585,7 +586,9 @@ export function backViewOf(project: LongSwapProject): string {
 function facingValues(project: LongSwapProject, index: number): Record<string, ParamValue> {
   const facing = project.facing?.[index];
   if (facing === "toward") return { [BACK_PARAM]: "" };
-  if (facing === "away") return { [BACK_PARAM]: backViewOf(project) };
+  // Only the back view: with the front picture in too, a window opening on
+  // their back faced the camera for its first frames (2026-12-10).
+  if (facing === "away") return { [BACK_PARAM]: backViewOf(project), [FROM_BEHIND_PARAM]: "1" };
   return {};
 }
 

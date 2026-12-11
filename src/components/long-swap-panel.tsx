@@ -178,7 +178,8 @@ function facingOptions(hasBack: boolean): Array<{ value: Facing; label: string; 
     {
       value: "away",
       label: "Back to the camera",
-      title: "Sends a picture of the character from behind, and says to keep their back to the camera.",
+      title:
+        "Sends only the picture of the character from behind, so their back stays turned from the first frame. For a part where they never face the camera: nothing shows the face.",
     },
     {
       value: "toward",

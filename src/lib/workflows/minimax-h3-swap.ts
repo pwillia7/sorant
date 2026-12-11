@@ -82,6 +82,12 @@ const VIDEO_PARAM = "source_video";
 const IMAGE_PARAM = "character_image";
 /** The character from behind, as <Picture 2>. Optional. See `BACK_VIEW`. */
 export const BACK_PARAM = "character_back_image";
+/**
+ * "1" when the run is of someone with their back to the camera throughout:
+ * the back view goes in as the only picture. Written by the page for a
+ * segment a redo set to back to the camera. See `FROM_BEHIND_PROMPT`.
+ */
+export const FROM_BEHIND_PARAM = "from_behind";
 const CLIP_SECONDS_PARAM = "clip_seconds";
 const KEEP_SOUND_PARAM = "keep_sound";
 const MEGAPIXELS_PARAM = "megapixels";
@@ -190,6 +196,7 @@ const text = (value: ParamValue | undefined): string =>
  * is an assignment and the last one wins. See `ParamTarget.transform`.
  */
 export function swapPrompt(values: Record<string, ParamValue>): string {
+  if (values[FROM_BEHIND_PARAM] === "1") return fromBehindPrompt(values);
   // Everyone: the mask holds every match, and "the other people" would tell
   // the model to leave some of them be.
   const everyone = values[PICK_PARAM] === EVERYONE;
@@ -225,6 +232,34 @@ export function swapPrompt(values: Record<string, ParamValue>): string {
  */
 const BACK_VIEW =
   "<Picture 2> shows the same character from behind. Keep the direction the source person faces: where they have their back to the camera, the character does too, seen from behind as in <Picture 2> — the back of the head and the plain back of the clothes, with no face and nothing from the front of the clothes.";
+
+/**
+ * The prompt for a run given only the back view, as <Picture 1>.
+ *
+ * With the front picture in, a window starting on a back-turned shot opened
+ * facing the camera for 2–14 frames before turning, whatever the prompt said
+ * (2026-12-10: back view first, "opens with their back" in the prompt,
+ * padded first frames, a softer mask on the first frames — none fixed it).
+ * Without it, two set-ups of two kept the back turned from the first frame.
+ * Nothing shows the face then, so it is for a stretch where they stay turned
+ * away.
+ */
+function fromBehindPrompt(values: Record<string, ParamValue>): string {
+  const everyone = values[PICK_PARAM] === EVERYONE;
+  const who = everyone ? `every ${samNoun(values)}` : text(values.prompt) || "the selected person";
+  const character = text(values.character);
+  const extra = String(values.extra ?? "").trim();
+  return [
+    `Replace ${who} in <Video 1> with the character in <Picture 1>${character ? `, ${character}` : ""}, seen from behind.`,
+    "Keep the character's hair and clothing as <Picture 1> shows them.",
+    "Follow the source performance's pose and movement.",
+    "Keep the direction the source person faces: they have their back to the camera, and the character does too, from the first frame to the last — the back of the head and the plain back of the clothes, with no face and nothing from the front of the clothes.",
+    everyone ? "Preserve the scene." : "Preserve the scene and the other people.",
+    extra,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
 
 /** The Image Edit that makes the back view from the character's picture. */
 export const BACK_VIEW_EDIT =
@@ -965,6 +1000,16 @@ export const swapParams: ParamDef[] = [
     ],
   },
   {
+    id: FROM_BEHIND_PARAM,
+    label: "From behind only",
+    type: "written",
+    default: "",
+    maxLength: 1,
+    group: "Source",
+    // The picture swap is finalize's.
+    targets: [promptTarget],
+  },
+  {
     id: SPLIT_SHOTS_PARAM,
     label: "Split at camera cuts",
     type: "toggle",
@@ -1265,7 +1310,15 @@ export const minimaxH3Swap: WorkflowDef = {
   optionalNodes: VOICE_NODE_IDS,
   optionalNodesFor: "Change the voice too",
   finalize(graph, values) {
-    if (!String(values[BACK_PARAM] ?? "").trim()) {
+    const back = String(values[BACK_PARAM] ?? "").trim();
+    if (values[FROM_BEHIND_PARAM] === "1") {
+      if (!back) throw new ParamError("From behind only needs a From behind picture.", BACK_PARAM);
+      // The back view is the only picture: the front one pulls the first
+      // frames round to face the camera. See `fromBehindPrompt`.
+      graph.reference.inputs.image = back;
+      delete graph.reference_back;
+      delete graph.reference_conditioning.inputs["ref_images.ref_image_1"];
+    } else if (!back) {
       delete graph.reference_back;
       delete graph.reference_conditioning.inputs["ref_images.ref_image_1"];
     }
@@ -1343,6 +1396,18 @@ export const minimaxH3Swap: WorkflowDef = {
     {
       name: "with the character from behind",
       values: { [VIDEO_PARAM]: "clip.mp4", [IMAGE_PARAM]: "c.png", [BACK_PARAM]: "b.png", character: "a knight" },
+    },
+    {
+      name: "from behind only, on a segment of a chain",
+      values: {
+        [VIDEO_PARAM]: "clip.mp4",
+        [IMAGE_PARAM]: "c.png",
+        [BACK_PARAM]: "b.png",
+        [FROM_BEHIND_PARAM]: "1",
+        character: "a knight",
+        [SEGMENT_PARAM]: "0:48:0",
+        [CLIP_SECONDS_PARAM]: 2,
+      },
     },
     {
       name: "0.75 MP, scaled from the 1 MP budget",
