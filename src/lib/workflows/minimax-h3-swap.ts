@@ -81,7 +81,7 @@ import { finalizeVoice, VOICE_NODE_IDS, VOICE_PLAN_PARAM, VOICE_REFERENCE_PARAM,
 const VIDEO_PARAM = "source_video";
 const IMAGE_PARAM = "character_image";
 /** The character from behind, as <Picture 2>. Optional. See `BACK_VIEW`. */
-const BACK_PARAM = "character_back_image";
+export const BACK_PARAM = "character_back_image";
 const CLIP_SECONDS_PARAM = "clip_seconds";
 const KEEP_SOUND_PARAM = "keep_sound";
 const MEGAPIXELS_PARAM = "megapixels";
@@ -227,7 +227,7 @@ const BACK_VIEW =
   "<Picture 2> shows the same character from behind. Keep the direction the source person faces: where they have their back to the camera, the character does too, seen from behind as in <Picture 2> — the back of the head and the plain back of the clothes, with no face and nothing from the front of the clothes.";
 
 /** The Image Edit that makes the back view from the character's picture. */
-const BACK_VIEW_EDIT =
+export const BACK_VIEW_EDIT =
   "Show this same person from directly behind, wearing exactly the same clothes, hat and accessories, worn the same way: the back of the head and hair, and the back of every garment. Anything printed on the front of the clothes does not show from behind. Same plain background, same framing, same lighting.";
 
 /**

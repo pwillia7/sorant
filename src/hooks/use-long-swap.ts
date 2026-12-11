@@ -30,7 +30,7 @@ import {
   SUBJECT_MASK_PARAM,
 } from "@/lib/workflows/subject-box";
 import { defaultValuesFor, type ParamValue, type WorkflowSummary } from "@/lib/workflows/types";
-import { VOICE_ON_PARAM } from "@/lib/workflows/minimax-h3-swap";
+import { BACK_PARAM, VOICE_ON_PARAM } from "@/lib/workflows/minimax-h3-swap";
 import { AUDIO_ONLY_PARAM } from "@/lib/workflows/voice-swap";
 
 /**
@@ -88,6 +88,13 @@ import { AUDIO_ONLY_PARAM } from "@/lib/workflows/voice-swap";
  * A redo can also say what happens where SAM loses the person (`lostFrames`),
  * for that segment alone, in place of the form's "If SAM loses them".
  *
+ * **Which way they face.** The form's From behind picture goes to every
+ * segment; it does no harm where the person faces the camera (tested
+ * 2026-12-10), so nothing needs to know which way they face. A redo can say it
+ * for its segment (`facing`): away from the camera sends the back view — the
+ * form's, or one added on the redo (`backImage`) when the form had none — and
+ * toward the camera leaves it out.
+ *
  * **Cuts added on a redo.** Where SAM picks the wrong person or loses them
  * part-way through a segment, a redo can cut it in two (`splitSegment`) and
  * choose for each part. The second part carries on from the first, or starts
@@ -116,7 +123,14 @@ export interface SegmentChoice {
   lostFrames?: string;
   /** No one: the segment is sent as the clip's own footage. */
   original?: boolean;
+  /** Which way the person faces in it; "auto" is the form's From behind picture as it is. */
+  facing?: Facing;
+  /** A back view added on the redo, for a swap whose form had none. */
+  back?: string;
 }
+
+/** Which way a segment's person faces, as a redo sets it. */
+export type Facing = "auto" | "away" | "toward";
 
 /** A cut added on a redo, splitting the segment in two at `at`. */
 export interface SegmentSplit {
@@ -193,6 +207,10 @@ export interface LongSwapProject {
    * Kept when a later redo reaches the segment from one before it.
    */
   lostFrames?: Record<number, string>;
+  /** Which way the person faces, for segments a redo said it for. */
+  facing?: Record<number, Exclude<Facing, "auto">>;
+  /** A back view added on a redo, used where `facing` says away and the form had none. */
+  backImage?: string;
   /**
    * Set while the clip's shots are being found and chosen for: nothing is
    * sent until `plan` clears it.
@@ -324,6 +342,7 @@ function shiftedAfter(project: LongSwapProject, index: number): LongSwapProject 
     seeds: shift(project.seeds),
     choices: shift(project.choices),
     lostFrames: shift(project.lostFrames),
+    facing: shift(project.facing),
     shotChoices: shift(project.shotChoices),
     passedThrough: project.passedThrough?.map((i) => (i > index ? i + 1 : i)),
   };
@@ -557,6 +576,19 @@ const segmentValue = (segment: ChainSegment, history: number) => {
   return `${grid}:${startTime ?? ""}:${segment.endTime ?? ""}`;
 };
 
+/** The back view this project has, the form's or one added on a redo. */
+export function backViewOf(project: LongSwapProject): string {
+  return String(project.values[BACK_PARAM] ?? "").trim() || project.backImage || "";
+}
+
+/** The From behind picture for a segment, where a redo said which way they face. */
+function facingValues(project: LongSwapProject, index: number): Record<string, ParamValue> {
+  const facing = project.facing?.[index];
+  if (facing === "toward") return { [BACK_PARAM]: "" };
+  if (facing === "away") return { [BACK_PARAM]: backViewOf(project) };
+  return {};
+}
+
 export function useLongSwap({
   workflow,
   stitchWorkflow,
@@ -718,6 +750,7 @@ export function useLongSwap({
           ? { [SUBJECT_MASK_PARAM]: "" }
           : {}),
         ...(current.lostFrames?.[index] ? { lost_frames: current.lostFrames[index] } : {}),
+        ...facingValues(current, index),
         seed: current.seeds?.[index] ?? current.values.seed,
         segment: segmentValue(segment, carried),
         history_clip: carried ? history! : "",
@@ -1076,6 +1109,8 @@ export function useLongSwap({
       const seeds = { ...base.seeds };
       const choices = { ...base.choices };
       const lostFrames = { ...base.lostFrames };
+      const facing = { ...base.facing };
+      let backImage = base.backImage;
       for (const i of redone) {
         redoneAt[i] = at;
         seeds[i] = Math.floor(Math.random() * 2 ** 31);
@@ -1103,6 +1138,9 @@ export function useLongSwap({
         else if (wasOriginal) choices[i] = { pick: String(base.values[PICK_PARAM] ?? "largest") };
         if (told?.lostFrames && told.lostFrames !== formLost) lostFrames[i] = told.lostFrames;
         else if (told?.lostFrames) delete lostFrames[i];
+        if (told?.back) backImage = told.back;
+        if (told?.facing === "auto") delete facing[i];
+        else if (told?.facing) facing[i] = told.facing;
       };
       if (!split?.keep) decide(index, choice);
       if (split) decide(index + 1, split.after);
@@ -1114,6 +1152,8 @@ export function useLongSwap({
         seeds,
         choices,
         lostFrames,
+        facing,
+        backImage,
         shotChoices,
         passedThrough: [
           // A redone segment is tried for a swap again (if SAM still finds no

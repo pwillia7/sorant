@@ -2,7 +2,19 @@
 
 import { Check, Clock3, LoaderCircle, RotateCcw, Scissors, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { savedMask, shotEndOf, startsFresh, type LongSwapController, type SegmentChoice, type SegmentState } from "@/hooks/use-long-swap";
+import {
+  backViewOf,
+  savedMask,
+  shotEndOf,
+  startsFresh,
+  type Facing,
+  type LongSwapController,
+  type SegmentChoice,
+  type SegmentState,
+} from "@/hooks/use-long-swap";
+import { BACK_PARAM, BACK_VIEW_EDIT } from "@/lib/workflows/minimax-h3-swap";
+import { ImageUpload } from "./ui/image-upload";
+import { MadeFrom } from "./ui/image-made-from";
 import { withToken } from "@/lib/client";
 import { formatDuration, totalRenderMs, type Job } from "@/lib/jobs";
 import { MUSIC_VIDEO_FRAME_RATES, MUSIC_VIDEO_UPSCALE_SIZES } from "@/lib/music-video/project";
@@ -142,14 +154,39 @@ interface PartState {
   mode: RedoMode;
   box: string;
   lost: string;
+  facing: Facing;
 }
 
-const choiceOf = (part: PartState): SegmentChoice => {
+const choiceOf = (part: PartState, back: string): SegmentChoice => {
   if (part.mode === "original") return { original: true };
-  if (part.mode === "box") return { box: part.box, lostFrames: part.lost };
-  if (part.mode === "carry" || part.mode === "form") return { lostFrames: part.lost };
-  return { pick: part.mode, lostFrames: part.lost };
+  const facing = { facing: part.facing, ...(part.facing === "away" && back ? { back } : {}) };
+  if (part.mode === "box") return { box: part.box, lostFrames: part.lost, ...facing };
+  if (part.mode === "carry" || part.mode === "form") return { lostFrames: part.lost, ...facing };
+  return { pick: part.mode, lostFrames: part.lost, ...facing };
 };
+
+/** Which way the person faces, for a part of a redo. */
+function facingOptions(hasBack: boolean): Array<{ value: Facing; label: string; title?: string }> {
+  return [
+    {
+      value: "auto",
+      label: "As in the form",
+      title: hasBack
+        ? "Sends the form's From behind picture, which keeps a back turned and does no harm to a face."
+        : "The form had no From behind picture, so nothing tells the swap which way they face.",
+    },
+    {
+      value: "away",
+      label: "Back to the camera",
+      title: "Sends a picture of the character from behind, and says to keep their back to the camera.",
+    },
+    {
+      value: "toward",
+      label: "Facing the camera",
+      title: "Leaves the From behind picture out of this part.",
+    },
+  ];
+}
 
 /**
  * One part of a redo: who it follows, drawn on the frame its run starts on,
@@ -164,7 +201,10 @@ function PartControls({
   time,
   values,
   checkSeconds,
+  hasBack,
 }: {
+  /** Whether the form sent a From behind picture. */
+  hasBack: boolean;
   /** "segment 4", "before the cut": what the box picker's frame is of. */
   name: string;
   part: PartState;
@@ -203,6 +243,15 @@ function PartControls({
           value={part.lost}
           onChange={(lost) => onChange({ ...part, lost })}
           options={LOST_OPTIONS}
+        />
+      </div>
+      <div className={`flex flex-wrap items-center gap-2 ${part.mode === "original" ? "hidden" : ""}`}>
+        <span className="text-[12px] text-fg-muted">Which way they face</span>
+        <Segmented
+          label={`Which way they face in ${name}`}
+          value={part.facing}
+          onChange={(facing) => onChange({ ...part, facing })}
+          options={facingOptions(hasBack)}
         />
       </div>
       {part.mode !== "carry" && part.mode !== "original" && clip ? (
@@ -272,11 +321,16 @@ function RedoEditor({
   const canCarry =
     index > 0 && !segment.cut && !segment.fresh && savedMask(swap.segmentJobs[index - 1], carried > 0) !== null;
   const lost = project.lostFrames?.[index] ?? String(project.values.lost_frames ?? "leave");
+  const facing: Facing = project.facing?.[index] ?? "auto";
   const [part, setPart] = useState<PartState>({
     mode: index === 0 ? "form" : canCarry ? "carry" : "form",
     box: "",
     lost,
+    facing,
   });
+  const formBack = String(project.values[BACK_PARAM] ?? "").trim();
+  // A back view for this redo, where the form had none: one added before, or here.
+  const [back, setBack] = useState(() => backViewOf(project));
   const clip = String(project.values.source_video ?? "");
   // The frame SAM looks at first in this segment's run: its own start, or the
   // history before it when it carries on.
@@ -290,7 +344,7 @@ function RedoEditor({
   const [keep, setKeep] = useState(false);
   const [fresh, setFresh] = useState(false);
   // Pointing them out is what a cut is usually for.
-  const [after, setAfter] = useState<PartState>({ mode: "box", box: "", lost });
+  const [after, setAfter] = useState<PartState>({ mode: "box", box: "", lost, facing });
   // Nothing to carry on from a part left as the clip's own footage.
   const split = cutting && range ? { at, keep, fresh: fresh || keep || part.mode === "original" } : null;
   // "Same as before the cut" means nothing once nothing is carried across it,
@@ -304,7 +358,15 @@ function RedoEditor({
   const afterHistory = split?.fresh ? 0 : CHAIN_HISTORY;
   const afterTime = (at - afterHistory) / SLICE_FPS;
 
-  const ready = (split?.keep || part.mode !== "box" || Boolean(part.box)) && (!split || afterPart.mode !== "box" || Boolean(afterPart.box));
+  // Turned away with no back view to send: one has to be added first.
+  const wantsBack =
+    ((!split?.keep && part.mode !== "original" && part.facing === "away") ||
+      (split !== null && afterPart.facing === "away")) &&
+    !formBack;
+  const ready =
+    (split?.keep || part.mode !== "box" || Boolean(part.box)) &&
+    (!split || afterPart.mode !== "box" || Boolean(afterPart.box)) &&
+    (!wantsBack || Boolean(back));
   // How far a redo has to reach for no segment after it to carry on from
   // frames that are gone: to the next cut or fresh start.
   const end = shotEndOf(project, index);
@@ -312,8 +374,8 @@ function RedoEditor({
     swap.redo(
       index,
       through,
-      choiceOf(part),
-      split ? { ...split, after: choiceOf(afterPart) } : undefined,
+      choiceOf(part, formBack ? "" : back),
+      split ? { ...split, after: choiceOf(afterPart, formBack ? "" : back) } : undefined,
     );
     onDone();
   };
@@ -382,6 +444,7 @@ function RedoEditor({
           time={time}
           values={{ ...project.values, ...(part.mode === "form" ? planned(project, index) : {}) }}
           checkSeconds={((split ? at - segment.start : frames) + carried) / SLICE_FPS}
+          hasBack={Boolean(formBack)}
         />
       )}
 
@@ -454,6 +517,7 @@ function RedoEditor({
               time={afterTime}
               values={{ ...project.values, [SUBJECT_BOX_PARAM]: "" }}
               checkSeconds={(segment.start + frames - at + afterHistory) / SLICE_FPS}
+              hasBack={Boolean(formBack)}
             />
           </div>
         ) : (
@@ -468,6 +532,24 @@ function RedoEditor({
             </Button>
           </div>
         )
+      ) : null}
+
+      {wantsBack ? (
+        <div className="flex flex-col gap-1.5 border-t border-border-default pt-3">
+          <p className="text-[13px] font-medium text-fg">From behind</p>
+          <p className="text-[12px] text-fg-subtle">
+            The character seen from the back, in the same clothes. Used for every segment you set to back to the camera.
+          </p>
+          <ImageUpload id={`redo-back-${index}`} label="From behind" compact value={back} onChange={setBack} />
+          {!back ? (
+            <MadeFrom
+              source={String(project.values.character_image ?? "")}
+              button="Make one from the Character picture"
+              instruction={BACK_VIEW_EDIT}
+              onMade={setBack}
+            />
+          ) : null}
+        </div>
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
