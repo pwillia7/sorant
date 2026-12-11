@@ -195,9 +195,16 @@ export function MusicVideoPanel({ video }: { video: MusicVideoController }) {
     againSize === project?.upscaleSize && chosenRate === (project?.upscaleFrameRate ?? 1);
   const videoName = `${story ? "multi_scene" : "music_video"}_${project?.id ?? ""}`;
   const finished = jobs.filter((job) => job?.phase === "done").length;
+  // A scene carried on from a take of the one before that is no longer used
+  // has to be made again, as renderAll does: without it here, every scene
+  // done but one stale left neither Render nor Join on offer.
   const unrendered = scenes.filter((scene, index) => {
     const job = jobs[index];
-    return !scene.promptId || (job && ["error", "cancelled", "unknown"].includes(job.phase));
+    return (
+      !scene.promptId ||
+      (job && ["error", "cancelled", "unknown"].includes(job.phase)) ||
+      (project ? chainStale(project, index) : false)
+    );
   }).length;
 
   return (
