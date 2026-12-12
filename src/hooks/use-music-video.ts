@@ -1871,11 +1871,27 @@ export function useMusicVideo({
     }
   }, [project, jobs.jobs, recheckLost, recoverJobs]);
 
+  // Forgetting the plan also stops the director's runs for it — the plan, the
+  // shots, a revision, a rewrite — since nothing is left to read their reply
+  // and a local director holds the GPU while it writes. Renders already sent
+  // carry on: their scenes stay in the history, as the button says.
   const clear = useCallback(() => {
+    if (project) {
+      const directed = [
+        project.planPromptId,
+        project.shotsPromptId,
+        project.revisePromptId,
+        ...project.scenes.map((scene) => scene.rewritePromptId),
+      ];
+      for (const promptId of new Set(directed)) {
+        const job = promptId ? byId.get(promptId) : undefined;
+        if (job && (job.phase === "queued" || job.phase === "running")) void jobs.cancel(job.promptId);
+      }
+    }
     setProject(null);
     setError(null);
     setRecoveryNote(null);
-  }, []);
+  }, [project, byId, jobs]);
 
   return {
     kind,
