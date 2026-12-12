@@ -67,8 +67,12 @@ export function notify(title: string, body: string, tag: string): void {
     // produces a broken image in the notification on some platforms.
     const notification = new Notification(title, {
       body,
-      tag, // Replaces an earlier notification for the same job rather than stacking.
-    });
+      // Replaces the earlier one under the same tag — a job's, or a whole
+      // project's — rather than stacking; renotify so the newer one still
+      // alerts instead of swapping in silently.
+      tag,
+      renotify: true,
+    } as NotificationOptions);
     notification.onclick = () => {
       window.focus();
       notification.close();

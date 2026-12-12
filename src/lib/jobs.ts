@@ -395,6 +395,85 @@ export function isImageOnly(job: Job): boolean {
   return primary !== undefined && IMAGE_ONLY.test(primary.filename);
 }
 
+const PART_LABEL: Record<NonNullable<MusicVideoTag["kind"]> | "music", string> = {
+  story: "Multi-scene video",
+  music: "Music video",
+  swap: "Character swap",
+  remix: "Remix",
+  voice: "Voice swap",
+};
+
+function clipped(text: string, max = 120): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
+}
+
+/**
+ * What a desktop notification says about a run that just ended, and the tag it
+ * is shown under.
+ *
+ * Named after the run's part in a bigger piece where it has one — a plan, a
+ * scene, a join — since "Video ready" for a director that wrote text, or for
+ * scene 3 of 12, sends someone back to the tab for nothing. Every run of one
+ * project shares a tag, so a dozen scenes replace one notification rather
+ * than stacking a dozen. Outside a project it is named after the file that
+ * came back, and the body is the prompt, which is what tells two runs of one
+ * workflow apart.
+ */
+export function notificationFor(job: Job): { title: string; body: string; tag: string } {
+  const tag = job.musicVideo;
+  const failed = job.phase !== "done";
+  if (tag) {
+    const label = PART_LABEL[tag.kind ?? "music"];
+    const noun = tag.kind === "swap" || tag.kind === "remix" || tag.kind === "voice" ? "Segment" : "Scene";
+    // A Character swap's segment tags survive splits, so they are not
+    // positions; every other kind's are.
+    const which =
+      tag.scene === undefined || tag.kind === "swap"
+        ? noun
+        : `${noun} ${tag.scene + 1}${tag.scenes && tag.part === "scene" ? ` of ${tag.scenes}` : ""}`;
+    const done: Record<MusicVideoPart, string> = {
+      plan: "The director has finished",
+      scene: `${which} rendered`,
+      join: `${label} joined`,
+      upscale: `${which} upscaled`,
+      "upscaled-join": `${label} upscaled`,
+      voice: "New voice ready",
+    };
+    const failure: Record<MusicVideoPart, string> = {
+      plan: "The director failed",
+      scene: `${which} failed`,
+      join: "The join failed",
+      upscale: `${which} upscale failed`,
+      "upscaled-join": "The upscaled join failed",
+      voice: "The new voice failed",
+    };
+    const about = clipped(tag.title || label);
+    return {
+      title: failed ? failure[tag.part] : done[tag.part],
+      body: failed ? clipped(`${about}: ${job.error ?? "no reason given"}`, 200) : `${label}: ${about}`,
+      tag: `project:${tag.projectId}`,
+    };
+  }
+  const prompt = clipped(job.prompt ?? "");
+  const about = prompt ? `${job.workflowName}: ${prompt}` : job.workflowName;
+  if (failed) {
+    return {
+      title: `${job.workflowName} failed`,
+      body: clipped(job.error ?? prompt ?? job.workflowName, 200),
+      tag: job.promptId,
+    };
+  }
+  const title = isAudioOnly(job)
+    ? "Audio ready"
+    : isImageOnly(job)
+      ? "Picture ready"
+      : job.outputs.length > 0
+        ? "Video ready"
+        : `${job.workflowName} finished`;
+  return { title, body: about, tag: job.promptId };
+}
+
 export function readJobs(): Job[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);

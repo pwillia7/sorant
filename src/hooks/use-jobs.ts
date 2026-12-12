@@ -8,7 +8,7 @@ import {
   expireStale,
   learnedEstimateSeconds,
   isActive,
-  isAudioOnly,
+  notificationFor,
   isFavorite,
   lostTrackOf,
   readJobs,
@@ -214,18 +214,8 @@ export function useJobs(): JobsController {
       // Skip anything already finished when the page loaded.
       if (!job.completedAt || Date.now() - job.completedAt > 10_000) continue;
 
-      if (job.phase === "done") {
-        // Named after what actually came back, for the same reason the Generate
-        // button is: a desktop notification saying "Video ready" for an mp3 is
-        // the app telling someone something untrue while they are elsewhere.
-        notify(
-          isAudioOnly(job) ? "Music ready" : "Video ready",
-          job.workflowName,
-          job.promptId,
-        );
-      } else {
-        notify("Generation failed", job.error ?? job.workflowName, job.promptId);
-      }
+      const { title, body, tag } = notificationFor(job);
+      notify(title, body, tag);
     }
   }, [jobs]);
 
