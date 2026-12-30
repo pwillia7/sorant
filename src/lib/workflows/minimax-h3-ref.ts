@@ -26,6 +26,7 @@ import {
   directorBypassFor,
   effectiveSeconds,
   directorTarget,
+  plannedLength,
   durationParam,
   lookBlock,
   lookParam,
@@ -1120,7 +1121,7 @@ const director = directorTarget(ids, REFERENCE_DIRECTOR, [
   // Very last of the appendices: it overrides anything above that has the
   // director write or add dialogue of its own. Empty with no script.
   (values) => scriptDirectorBlock(values, SCRIPT_PARAM),
-]);
+], plannedLength("prompt", trackLocked));
 
 /**
  * The prompt text, which on this graph is written by three controls.

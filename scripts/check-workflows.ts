@@ -134,17 +134,23 @@ if (lf(written) !== serializeRequirements(buildRequirements())) {
   );
 }
 
-// The H3 numbers are the same file in gmbot, stamped with its own hash so an
-// edit made here alone is noticed. gmbot's `npm run h3:sync` stamps it.
-const [stamp, ...spec] = lf(
-  readFileSync("src/lib/workflows/h3-spec.ts", "utf8"),
-).split("\n");
-const hash = createHash("sha256").update(spec.join("\n")).digest("hex");
-if (stamp !== `// h3-spec ${hash.slice(0, 16)}`) {
+// These are the same files in gmbot, each stamped with its own hash so an edit
+// made here alone is noticed. gmbot's `npm run h3:sync` stamps and copies them.
+const SHARED: [file: string, name: string][] = [
+  ["workflows/h3-spec.ts", "h3-spec"],
+  ["workflows/shot-plan.ts", "h3-shot-plan"],
+  ...["check", "place", "plan", "planner", "prompt", "render"].map(
+    (f): [string, string] => [`blocking/${f}.ts`, `blocking/${f}`],
+  ),
+];
+for (const [file, name] of SHARED) {
+  const [stamp, ...body] = lf(readFileSync(`src/lib/${file}`, "utf8")).split("\n");
+  const hash = createHash("sha256").update(body.join("\n")).digest("hex");
+  if (stamp === `// ${name} ${hash.slice(0, 16)}`) continue;
   failed = true;
-  console.error("  FAIL h3-spec.ts");
+  console.error(`  FAIL ${file}`);
   console.error(
-    "       was edited without its stamp — it is shared with gmbot, see the top of the file",
+    "       was edited without its stamp — it is shared with gmbot, see scripts/check-workflows.ts",
   );
 }
 

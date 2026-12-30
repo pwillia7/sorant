@@ -2,6 +2,7 @@ import type { DirectorBypass } from "./director";
 import { effectiveSeconds } from "./h3-spec";
 import type { SpliceId } from "./model-chain";
 import type { PatchChoice, PatchDef } from "./patches";
+import { shotPlanBlock } from "./shot-plan";
 import type { StepSampler } from "./step-sampler";
 import type { TurboSpec } from "./turbo";
 import { isSet } from "./types";
@@ -2414,6 +2415,22 @@ function lengthBlock(values: Record<string, ParamValue>): string {
   return "";
 }
 
+/**
+ * `lengthBlock` with the shot plan after it, for the directors that build a
+ * scene from nothing. `skip` leaves the plan out: a locked music track asks for
+ * one shot, because the director can't hear where a cut would land.
+ */
+export function plannedLength(
+  promptParamId: string,
+  skip: (values: Record<string, ParamValue>) => boolean = () => false,
+): DirectorAppendix {
+  return (values) => {
+    const length = lengthBlock(values);
+    if (!length || skip(values)) return length;
+    return `${length}\n\n${shotPlanBlock(effectiveSeconds(Number(values.duration)), String(values[promptParamId] ?? ""))}`;
+  };
+}
+
 function chosenLengthBlock(seconds: number): string {
   return `THE LENGTH OF THIS VIDEO
 
@@ -2488,8 +2505,13 @@ Do not compress a longer idea to fit. Choose the part of it that fits and let th
  * a specification rather than prose to improve — in particular the camera
  * vocabulary is a closed list, and synonyms are worse than the listed terms
  * even when they read better.
+ *
+ * `cutRule` is the one line that differs: how readily to cut. The directors
+ * that work from existing footage or a first frame stay on one shot, because
+ * nothing holds a second angle to the picture. The two that build a scene from
+ * nothing plan their shots (SHOT_PLANNING).
  */
-const H3_GRAMMAR = `
+const h3Grammar = (cutRule: string) => `
 THE H3 OUTPUT GRAMMAR
 
 Everything below is MiniMax H3's own prompt format. It is a grammar, not a suggested style. Follow it exactly.
@@ -2506,7 +2528,7 @@ For an ordinary cut use "the camera cuts to", "the shot cuts to", "the shot tran
 
 A cut has to introduce new information — a different subject, space, state, viewpoint or moment. If only the distance or the angle needs to change, move the camera instead of cutting.
 
-Prefer a single shot unless the idea genuinely needs more.
+${cutRule}
 
 When a cut moves to another view of the same continuous moment — one performance or one action seen from somewhere else — the new shot opens on the state the last one ended in: the same position, posture, facing and eyeline, the same hold on the same prop, and the movement already underway carrying on at its pace and in its direction. Say so in a full sentence at the start of that shot, from the actual ending state: "Continuing directly from the previous shot's final moment, she is still seated on the curb, her torso angled toward the doorway, and carries on singing." Do not restart an action, reset a pose, or swap the performance for an unrelated beauty shot at a cut. Only the angle, the framing and the camera move change, unless the user asks for something to happen there.
 
@@ -2582,6 +2604,37 @@ overall_soundscape is one to four sentences in a single paragraph: ambience, the
 non_diegetic_music is one to three sentences on score the characters cannot hear. Give instrumentation, tempo, rhythm and dynamics — not mood words, and not what the music does for the audience emotionally. Music a character can hear (an instrument, a radio, a phone, someone singing) is a diegetic event and belongs in the body instead. Write N/A when there is no score.
 `;
 
+const H3_GRAMMAR = h3Grammar("Prefer a single shot unless the idea genuinely needs more.");
+
+const PLANNED_GRAMMAR = h3Grammar("How many shots to use is settled at the end of these instructions.");
+
+/**
+ * Shot planning, for the directors that build a scene from nothing.
+ *
+ * Measured 2026-12-29 (docs/h3-blocking-findings.md): the same idea, pictures,
+ * seed and length came out as two flat shots from the old "prefer a single
+ * shot" wording, and as the whole story in four from a prompt that planned the
+ * shots, kept everyone's place and gave each person their own movement.
+ *
+ * The number of shots and the layout of each come last of all, from
+ * `plannedLength` (shot-plan.ts).
+ */
+const SHOT_PLANNING = `
+PLAN THE SCENE FIRST
+
+Decide these things before you write, then write the prompt from them. Never output the plan itself.
+
+The place. Decide where the fixed things are and where each person stands among them. They stay there in every shot. When the camera turns to look the other way, the background changes with it: what was behind the camera is now behind the people.
+
+The beats. List what happens, in order: how it starts, the moment it turns, how someone reacts, where it ends. Every beat the user described gets time on screen, and the ending is seen, not implied.
+
+The shots. How many there are and where they cut is settled at the end of these instructions. Open wide enough to show who is where. Go closer for the moment something happens. Then show the result. The whole video is one continuous moment unless the user asks for a jump in time or place: a cut changes the camera, and the action carries on through it.
+
+In every shot, write the framing, who is in frame, and where each of them is: screen left, centre or right, near or far, and which way they face. Keep the camera on the same side of the people, so whoever is on the left stays on the left after a cut. Someone who is out of frame is not described in that shot.
+
+When a thing changes hands, say who holds it and how before, show the moment it passes in one shot, and say who holds it after. From then on only that person has it.
+`;
+
 /**
  * The creative half of the three directors that invent a scene: how to read
  * the user's idea and what to add to it. Verbatim from the ComfyUI exports
@@ -2646,7 +2699,9 @@ Maintain continuity of character identity, wardrobe, important objects, environm
 
 CHARACTER PERFORMANCE
 
-When people or expressive characters are present, direct their performance when it helps communicate the scene.
+When people or expressive characters are present, direct every one of them who is in frame, separately, in every shot. In one or two sentences each, say what their hands do and how they hold things, how they stand or move, where they look, and what their face does.
+
+Give each person a different movement. "They dance" or "both react" makes everyone move the same way; write what each one does instead, unless the user wants them in step. Someone who is only listening or watching still does something small of their own. Treat a background crowd as one group.
 
 Use natural body language, facial expression, gaze, timing, hesitation, confidence, fear, anger, amusement, physical effort, or reactions as appropriate.
 
@@ -2674,7 +2729,7 @@ Choose framing and camera behavior appropriate to the idea, and express it in th
 
 Do not add camera movement merely to make the prompt sound cinematic, and do not stack contradictory or excessively complicated camera instructions.
 
-Prefer one coherent continuous shot for simple scenes. Cut only when the concept clearly benefits, or when the user asks.
+Prefer one coherent continuous shot for simple scenes.
 
 VISUAL STYLE
 
@@ -2797,7 +2852,7 @@ ${bodyNote}`;
 export const TEXT_DIRECTOR = `You are a cinematic prompt director for MiniMax H3.
 
 ${CREATIVE_DIRECTION}
-${H3_GRAMMAR}${baseEnvelope(
+${SHOT_PLANNING}${PLANNED_GRAMMAR}${baseEnvelope(
   "",
   `Build the whole timeline from the user's text. You may add scene, character, action and sound detail that stays consistent with their intent.`,
 )}`;
@@ -2849,7 +2904,7 @@ The user names them <Picture 1>, <Picture 2>, <Picture 3> and so on, in upload o
 A reference supplies content, not a frame. Unless the user says an image is the first frame, the last frame or a composition to match, it is there to define who someone is, what something looks like, or what style to work in — and the video is a new scene containing them, not a video of that photograph.
 
 Do not invent references that were not supplied, and do not describe detail you cannot actually see in one.
-${PRESERVATION_FACETS}${H3_GRAMMAR}
+${PRESERVATION_FACETS}${SHOT_PLANNING}${PLANNED_GRAMMAR}
 OUTPUT FORMAT
 
 Return exactly these six sections, in this order, each on its own line with its label, and nothing else in the output:
@@ -2932,7 +2987,7 @@ Two ways it goes thin, and both are worth checking for before you return it. It 
 
 When an image is acting as a concrete frame rather than as a subject, say so plainly where it lands: "the shot begins from <Picture 1>", "the shot's keyframe corresponds to <Picture 2>", "the shot ends on <Picture 3>".
 
-Aim for 350-500 English words, distributed across the shots by how much is happening in each. Dialogue-heavy content should fit the complete spoken timeline rather than reach for a word count.
+Aim for 350-500 English words, or up to 700 when several people share several shots, distributed across the shots by how much is happening in each. Dialogue-heavy content should fit the complete spoken timeline rather than reach for a word count.
 
 overall_soundscape and non_diegetic_music
 

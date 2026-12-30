@@ -8,6 +8,7 @@ import type { ParamDef, WorkflowDef, TextParam } from "./types";
 import {
   directorBypassFor,
   directorTarget,
+  plannedLength,
   FRAME_EXPRESSION,
   durationParam,
   lookBlock,
@@ -237,7 +238,7 @@ const director = directorTarget(ids, TEXT_DIRECTOR, [
   // Last: it overrides anything above that has the director write dialogue
   // of its own. Empty with no script.
   (values) => scriptDirectorBlock(values, SCRIPT_PARAM, "integrated_multimodal_description"),
-]);
+], plannedLength("prompt"));
 
 const bypass = directorBypassFor(ids);
 

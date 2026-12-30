@@ -68,6 +68,20 @@ thing going wrong rather than to tidy the output:
   director was asked to state a style without ever being given the words the
   model reads most reliably.
 
+**Text to Video and Reference to Video plan their shots before writing.**
+`SHOT_PLANNING` has the director settle the place, the beats and who stands
+where. How many shots, where they cut and how each is laid out comes at the very
+end, from `shot-plan.ts`: one shot under 6 seconds, then three, four or five by
+length. It sits last, with an exact number and a worked example, because the
+local director mostly missed the same rules in the middle. Asking for one
+continuous take, a fixed camera or phone footage gives exactly one shot, and a
+prompt that lays out its own shots ("cut to", "shot 2") keeps them; both are
+decided in code from the user's words. A locked music track leaves the plan out.
+Image to Video, Remix and Extend still prefer one shot, because they start from
+footage that a new angle could contradict. Text, Image and Reference to Video
+all direct each visible person separately. The comparison behind this is in
+[h3-blocking-findings.md](h3-blocking-findings.md).
+
 **Each director is also told how long the finished video will be**, written into
 its `system_prompt` by the duration control like any other param value. Not a
 nicety: the format requires every shot after the first to open with an absolute
