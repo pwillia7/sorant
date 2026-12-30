@@ -1,5 +1,7 @@
 import type { ComfyGraph } from "@/lib/comfy";
 
+import { TAIL_AUDIO, TAIL_FRAMES, TAIL_TOKENS } from "./h3-spec";
+
 /**
  * The end of a generation, kept as the sampler left it, so Extend can carry on
  * from the latents instead of from a decoded frame.
@@ -29,24 +31,7 @@ import type { ComfyGraph } from "@/lib/comfy";
  * extends the old way, from its last frame.
  */
 
-/**
- * Video tokens carried: 7, which is 22 frames, 0.92 s.
- *
- * Not free to change. H3's video tokens hold 1, 4, 4, 4, 4 frames in a
- * repeating group of five, so a cut has to start on the first token of a group
- * or the frozen tokens decode as the wrong frames. Every H3 latent is 5k + 2
- * tokens long, so the last 7 always start on a group boundary: 1+4+4+4+4 and
- * then 1+4.
- */
-export const TAIL_TOKENS = 7;
-/** Frames those tokens decode to. */
-export const TAIL_FRAMES = 22;
-/**
- * Audio-latent frames carried, at H3's 40 per second: 0.925 s, the nearest to
- * the video's 0.917. H3's audio latent is [batch, 32, 2, time], so the cut is
- * along the last dimension — which LatentCut calls "x".
- */
-export const TAIL_AUDIO = 37;
+export { TAIL_FRAMES, TAIL_TOKENS };
 
 export const TAIL_SAVE_VIDEO = "tail:save_video";
 export const TAIL_SAVE_AUDIO = "tail:save_audio";

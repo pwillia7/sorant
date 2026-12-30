@@ -1,4 +1,5 @@
 import type { DirectorBypass } from "./director";
+import { effectiveSeconds } from "./h3-spec";
 import type { SpliceId } from "./model-chain";
 import type { PatchChoice, PatchDef } from "./patches";
 import type { StepSampler } from "./step-sampler";
@@ -47,62 +48,8 @@ export interface MinimaxNodeIds {
   scheduler: string;
 }
 
-/** Every graph encodes at this rate, and the frame maths is written against it. */
-export const FPS = 24;
-
-/**
- * Duration (seconds) -> frame count.
- *
- * `max(5, round(a * fps))` is the raw frame count; the tail snaps it up to the
- * next value congruent to 5 mod 17, which is what this model expects:
- * 5, 22, 39, 56, 73, 90, 107, 124...
- *
- * Still a function of fps even though every graph now builds it with 24 and
- * nothing exposes a frame-rate control: the two have to agree, and stating the
- * dependency is what keeps that true. Hand-editing the string to a different
- * rate without changing CreateVideo would silently change the clip's length.
- */
-export const FRAME_EXPRESSION = (fps: number) =>
-  `max(5, round(a * ${fps})) + (5 - (max(5, round(a * ${fps})) % 17)) % 17`;
-
-/**
- * The same calculation in TypeScript, so the length can be worked out here as
- * well as inside ComfyUI.
- *
- * Kept beside FRAME_EXPRESSION deliberately: these two must agree, and they
- * are only correct together.
- *
- * Not a transcription of that string, though, and it must not become one.
- * ComfyMathExpression is a ComfyUI built-in (`comfy_extras/nodes_math.py`) and
- * evaluates through simpleeval, so the operators are Python's: `%` is a modulo
- * and takes the sign of its divisor. JavaScript's is a remainder and takes the
- * sign of its dividend, so writing `(5 - raw % 17) % 17` here would go negative
- * whenever `raw % 17` exceeds 5 and snap the length *down* to the previous
- * valid frame count — a 1s request landing on 22 frames rather than 39, and
- * 7.5s on 175 rather than 192. Hence the explicit floor below.
- *
- * `round` is the other place the two languages differ, at exactly a half
- * frame, but the duration control steps in halves and 0.5 * 24 is 12, so every
- * value it can produce is already a whole number of frames.
- *
- * Checked against the Python for all 40 values the control can emit, which is
- * how to check it again if either side moves.
- */
-export function frameCountFor(seconds: number, fps = FPS): number {
-  const raw = Math.max(5, Math.round(seconds * fps));
-  const gap = 5 - (raw % 17);
-  return raw + (gap - Math.floor(gap / 17) * 17);
-}
-
-/**
- * What a requested duration actually comes back as, which is never quite what
- * was asked for — the snap to the next valid frame count runs it long by up to
- * two thirds of a second. This is the number the director needs, because it is
- * the length of the video its shot timings have to fit inside.
- */
-export function effectiveSeconds(seconds: number, fps = FPS): number {
-  return frameCountFor(seconds, fps) / fps;
-}
+// The frame maths, shared with gmbot (h3-spec.ts).
+export { effectiveSeconds, FPS, FRAME_EXPRESSION, frameCountFor } from "./h3-spec";
 
 export function promptParam(
   ids: Pick<MinimaxNodeIds, "prompt">,

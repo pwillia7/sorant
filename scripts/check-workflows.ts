@@ -8,6 +8,7 @@ import { validateWorkflow } from "../src/lib/params";
 import { WORKFLOWS } from "../src/lib/workflows";
 import { collect } from "../src/lib/workflows/needs";
 import { MODEL_SOURCES } from "./lib/model-sources";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
   buildRequirements,
@@ -130,6 +131,20 @@ if (lf(written) !== serializeRequirements(buildRequirements())) {
   console.error("  FAIL machine-requirements.json");
   console.error(
     "       is stale — run `pnpm requirements:write` and commit the result",
+  );
+}
+
+// The H3 numbers are the same file in gmbot, stamped with its own hash so an
+// edit made here alone is noticed. gmbot's `npm run h3:sync` stamps it.
+const [stamp, ...spec] = lf(
+  readFileSync("src/lib/workflows/h3-spec.ts", "utf8"),
+).split("\n");
+const hash = createHash("sha256").update(spec.join("\n")).digest("hex");
+if (stamp !== `// h3-spec ${hash.slice(0, 16)}`) {
+  failed = true;
+  console.error("  FAIL h3-spec.ts");
+  console.error(
+    "       was edited without its stamp — it is shared with gmbot, see the top of the file",
   );
 }
 
