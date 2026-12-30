@@ -1,4 +1,4 @@
-// blocking/check abad1af336cb203d
+// blocking/check bf5a8a71b92945c6
 // 3D blocking, part 4: does the drawn clip show what was planned? Counts pixels
 // in the finished frames, so it doesn't trust the placement's own geometry.
 import { type Blocking, headAt, positionAt, STAGE_X } from "./place";
@@ -26,11 +26,14 @@ export function check(plan: ScenePlan, b: Blocking): Report {
     if (s.to - s.from < 1.2) problems.push(`view ${i + 1} lasts ${(s.to - s.from).toFixed(1)} s`);
     views.push({ from: s.from, to: s.to, heads, props });
   });
+  const together = new Map<string, number>();
   for (let t = 0; t < b.seconds; t += 0.25) for (let i = 0; i < b.actors.length; i++) {
     const [x, z] = positionAt(b.actors[i], t), [x2, z2] = positionAt(b.actors[i], Math.min(b.seconds, t + 0.25)), v = Math.hypot(x2 - x, z2 - z) / 0.25;
     if (v > 6.5) problems.push(`${b.actors[i].id} moves at ${v.toFixed(1)} m/s around ${t.toFixed(1)} s`);
-    for (let j = i + 1; j < b.actors.length; j++) { const [u, q] = positionAt(b.actors[j], t); if (Math.hypot(x - u, z - q) < 0.3 && Math.abs(x) < STAGE_X) problems.push(`${b.actors[i].id} and ${b.actors[j].id} stand in the same place around ${t.toFixed(1)} s`); }
+    for (let j = i + 1; j < b.actors.length; j++) { const [u, q] = positionAt(b.actors[j], t); if (Math.hypot(x - u, z - q) < 0.3 && Math.abs(x) < STAGE_X) { const pair = `${b.actors[i].id} and ${b.actors[j].id}`; together.set(pair, (together.get(pair) ?? 0) + 1); } }
   }
+  // Brushing past somebody is a moment; standing in them isn't.
+  for (const [pair, n] of together) (n > 2 ? problems : notes).push(`${pair} stand in the same place${n > 2 ? "" : " for a moment"}`);
   for (const g of b.gives) { const spot = (id: string): [number, number] => { const a = b.actors.find((x) => x.id === id); if (a) return positionAt(a, g.at); const o = b.boxes.filter((x) => x.set === id), me = positionAt(b.actors.find((x) => x.id === (id === g.from ? g.to : g.from))!, g.at); const near = (lo: number, hi: number, v: number) => Math.min(hi, Math.max(lo, v)); return [near(Math.min(...o.map((x) => x.min[0])), Math.max(...o.map((x) => x.max[0])), me[0]), near(Math.min(...o.map((x) => x.min[2])), Math.max(...o.map((x) => x.max[2])), me[1])]; }; if (!b.actors.some((a) => a.id === g.from || a.id === g.to)) continue; const [p1, p2] = [spot(g.from), spot(g.to)], d = Math.hypot(p1[0] - p2[0], p1[1] - p2[1]); if (d > 1.15) problems.push(`${g.prop} passes over ${d.toFixed(1)} m from ${g.from} to ${g.to}`); }
   return { problems: [...new Set(problems.map((x) => x.replace(/ around [\d.]+ s$/, "")))], notes: [...new Set(notes)], views };
 }

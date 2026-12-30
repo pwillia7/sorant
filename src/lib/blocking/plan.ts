@@ -1,4 +1,4 @@
-// blocking/plan 857e1fb8ae455e5b
+// blocking/plan 38f3272810aede0f
 // 3D blocking, part 1: the scene plan. A language model chooses in words (who,
 // where on the stage, what happens, which view); every number is worked out in
 // place.ts. The same files in gmbot (agent/lib/blocking) and Soran't
@@ -200,6 +200,13 @@ export function readPlan(text: string, r: PlanRequest): { plan: ScenePlan; repai
     if (!heldBy && !on) errors.push(`prop ${p.id}: needs "heldBy" (a person's id) or "on" (an id from set or props).`);
     return { id: slug(String(p.id ?? p.name)), name: String(p.name ?? p.id), shape: /\bball\b/i.test(String(p.name)) ? "ball" : pick(p.shape, SHAPES, "box"), size: p.size in PROP_SIZES ? p.size : "small", colour: pick(p.colour, Object.keys(COLOURS), "white"), ...(heldBy ? { heldBy } : { on }) };
   });
+  // What lies on another prop is small next to it, whatever size the plan gave it: a "medium" cherry came out as a red football beside the cake.
+  const sizes = Object.keys(PROP_SIZES);
+  for (const p of props) {
+    if (/\b(?:cherry|grape|olive|coin|ring|button|pill|key|marble)\b/i.test(p.name) && p.size !== "tiny") { repairs.push(`${p.id} is tiny, not ${p.size}`); p.size = "tiny"; }
+    const under = props.find((q) => q.id === p.on);
+    if (under && sizes.indexOf(p.size) >= sizes.indexOf(under.size)) { p.size = sizes[Math.max(0, sizes.indexOf(under.size) - 1)]; if (p.size === under.size) under.size = "small"; repairs.push(`${p.id} is smaller than ${under.id}`); }
+  }
   // A ring of props resting on each other would never land anywhere.
   for (const p of props) { const seen = new Set([p.id]); for (let q = props.find((x) => x.id === p.on); q; q = props.find((x) => x.id === q!.on)) if (seen.has(q.id)) { errors.push(`prop ${p.id}: it can't rest on itself.`); break; } else seen.add(q.id); }
   const propIs = (v: unknown) => { const s = slug(String(v)); return props.find((o) => o.id === s || slug(o.name) === s)?.id; };

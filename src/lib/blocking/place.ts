@@ -1,4 +1,4 @@
-// blocking/place 34eadfc4780bef88
+// blocking/place 8ea880ad299e66b6
 // 3D blocking, part 2: code places. Turns a plan in words (plan.ts) into metres,
 // seconds and cameras. Deterministic: the same plan always gives the same scene.
 // x is screen right, y up, z toward the camera side; the back wall is at -z.
@@ -264,13 +264,39 @@ function solve(plan: ScenePlan, o: Options, nudge: Map<string, number>): { block
   type Step = { who: string; points: [number, number][]; speed: number; phase: 0 | 1; off: boolean; sit: boolean };
   const has = new Map(plan.props.map((p) => [p.id, p.heldBy ?? p.on!]));
   const steps: { steps: Step[]; gives: { prop: string; from: string; to: string }[] }[] = [];
+  /** The way there, round furniture and people: straight when it's clear, else the shortest path over a 20 cm grid. */
   const route = (id: string, from: [number, number], to: [number, number]): [number, number][] => {
-    // Round whoever or whatever stands in the way, on the camera side first.
-    const blocked = (a: [number, number], b: [number, number]) => { for (let i = 1; i < 10; i++) { const q: [number, number] = [a[0] + ((b[0] - a[0]) * i) / 10, a[1] + ((b[1] - a[1]) * i) / 10]; if ([...where].some(([o, at]) => o !== id && dist(at, q) < 0.45 && dist(at, to) > 0.5)) return q; if (solid.some((s) => Math.abs(q[0] - s.x) < s.size[0] / 2 + 0.16 && Math.abs(q[1] - s.z) < s.size[2] / 2 + 0.16 && s.piece.id !== seated.get(id))) return q; } return null; };
-    const hit = blocked(from, to);
-    if (!hit) return [from, to];
-    for (const dz of [0.6, 0.85, -0.85, 1.2, 1.6, -1.4, 2, -2]) { const via: [number, number] = [hit[0], clamp(hit[1] + dz, BACK_WALL + 0.45, 2)]; if (!blocked(from, via) && !blocked(via, to)) return [from, via, to]; }
-    return [from, to];
+    const G = 0.2, X0 = -5, Z0 = BACK_WALL + 0.3, W = 51, D = Math.floor((2.4 - Z0) / G) + 1;
+    const others = [...where].filter(([o]) => o !== id).map(([, at]) => at), seat = seated.get(id);
+    const bad = (x: number, z: number) => others.some((o) => Math.hypot(o[0] - x, o[1] - z) < 0.5 && dist(o, to) > 0.5 && dist(o, from) > 0.5) || solid.some((s) => s.piece.id !== seat && Math.abs(x - s.x) < s.size[0] / 2 + 0.18 && Math.abs(z - s.z) < s.size[2] / 2 + 0.18);
+    const near = (q: [number, number], x: number, z: number) => Math.hypot(q[0] - x, q[1] - z) < 0.35;
+    const clear = (a: [number, number], b: [number, number]) => { const n = Math.ceil(dist(a, b) / 0.1); for (let i = 1; i < n; i++) { const x = a[0] + ((b[0] - a[0]) * i) / n, z = a[1] + ((b[1] - a[1]) * i) / n; if (bad(x, z) && !near(from, x, z) && !near(to, x, z)) return false; } return true; };
+    if (clear(from, to)) return [from, to];
+    const cell = ([x, z]: [number, number]) => clamp(Math.round((z - Z0) / G), 0, D - 1) * W + clamp(Math.round((x - X0) / G), 0, W - 1), at = (c: number): [number, number] => [X0 + (c % W) * G, Z0 + Math.floor(c / W) * G];
+    const start = cell(from), goal = cell(to), cost = new Float64Array(W * D).fill(Infinity), back = new Int32Array(W * D).fill(-1), open = new Set([start]);
+    cost[start] = 0;
+    while (open.size) {
+      let c = -1;
+      for (const o of open) if (c < 0 || cost[o] < cost[c]) c = o;
+      open.delete(c);
+      if (c === goal) break;
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        const x = (c % W) + dx, z = Math.floor(c / W) + dz, n = z * W + x;
+        if (x < 0 || z < 0 || x >= W || z >= D) continue;
+        const p = at(n);
+        if (bad(p[0], p[1]) && !near(from, p[0], p[1]) && !near(to, p[0], p[1])) continue;
+        const next = cost[c] + Math.hypot(dx, dz);
+        if (next < cost[n] - 1e-9) { cost[n] = next; back[n] = c; open.add(n); }
+      }
+    }
+    if (back[goal] < 0) return [from, to];
+    const way: [number, number][] = [to];
+    for (let c = back[goal]; c >= 0 && c !== start; c = back[c]) way.unshift(at(c));
+    way.unshift(from);
+    // Keep only the corners it needs.
+    const out = [from];
+    for (let i = 0; i < way.length - 1; ) { let j = way.length - 1; while (j > i + 1 && !clear(way[i], way[j])) j--; out.push(way[j]); i = j; }
+    return out;
   };
   plan.beats.forEach((b, i) => {
     const mine: Step[] = [];

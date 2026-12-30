@@ -1,4 +1,4 @@
-// blocking/render 965d0edd6f42dcdc
+// blocking/render 8b6f9794d2743494
 // 3D blocking, part 3: draws the scene. A small z-buffer renderer in plain
 // TypeScript, so the same clip comes out on a server, in a browser and in a
 // test, with no GPU and nothing to install. Crude on purpose: H3 copies what it
@@ -135,10 +135,10 @@ export function drawFrame(p: Picture, plan: ScenePlan, b: Blocking, t: number, s
 }
 
 
-/** Shrinks a picture drawn at twice the size: smooth edges. */
+/** Shrinks a picture drawn at twice the size: smooth edges. In steps of 8, which nobody sees on flat colours and which makes the clip several times smaller. */
 function halve(p: Picture): Uint8Array {
   const w = p.width / 2, h = p.height / 2, out = new Uint8Array(w * h * 3), c = p.colour, row = p.width * 3;
-  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++) { const j = y * 2 * row + x * 6; for (let k = 0; k < 3; k++) out[i++] = (c[j + k] + c[j + 3 + k] + c[j + row + k] + c[j + row + 3 + k]) >> 2; }
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++) { const j = y * 2 * row + x * 6; for (let k = 0; k < 3; k++) out[i++] = Math.min(255, ((c[j + k] + c[j + 3 + k] + c[j + row + k] + c[j + row + 3 + k] + 16) >> 5) << 3); }
   return out;
 }
 
