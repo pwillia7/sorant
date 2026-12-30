@@ -139,9 +139,6 @@ if (lf(written) !== serializeRequirements(buildRequirements())) {
 const SHARED: [file: string, name: string][] = [
   ["workflows/h3-spec.ts", "h3-spec"],
   ["workflows/shot-plan.ts", "h3-shot-plan"],
-  ...["check", "place", "plan", "planner", "prompt", "render"].map(
-    (f): [string, string] => [`blocking/${f}.ts`, `blocking/${f}`],
-  ),
 ];
 for (const [file, name] of SHARED) {
   const [stamp, ...body] = lf(readFileSync(`src/lib/${file}`, "utf8")).split("\n");

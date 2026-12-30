@@ -1,4 +1,4 @@
-// h3-shot-plan a432dc009aed5072
+// h3-shot-plan 2777706359392a82
 /**
  * The last thing a scene-building H3 director reads about its shots: how many,
  * where the cuts go, and how each one is laid out.
@@ -36,7 +36,7 @@ const LAYOUT = `What the user says is fixed. If somebody does not notice somethi
 
 Lay out every shot like this, in full sentences:
 
-1. The framing, and what is behind the people from this side.
+1. The framing, and what is behind the people from this side. Everyone who matters to the shot has their whole head in the frame, so with three or more standing people use a wide or full shot. Only a close shot of a thing or of hands leaves faces out, and then it shows nothing else.
 2. Who is in frame and where: screen left, centre or right, and who or what they face.
 3. Then one or two sentences for each person in frame, one person at a time: what each hand does, how they stand or move, where they look, what their face does. No two people do the same thing. Nobody is only "watching".
 4. The camera move, or that it holds.
@@ -66,6 +66,7 @@ export function shotPlanBlock(seconds: number, prompt: string): string {
     head,
     `Write exactly ${n} shots, [Shot 1] to [Shot ${n}]. Cut at about ${cuts.join(", ")}; move a cut by up to a second to land on the action. Use one shot instead only when the idea is a single view or mood in which nothing happens.`,
     "Split the user's idea over the shots before you write: the first shows everyone and the place, the middle ones each carry one step of what happens, the last shows how it ends. The step the idea turns on gets a shot of its own.",
+    "Keep the steps in the order they happen. A cause is seen, finished, before anyone reacts to it: the vase breaks in one shot, and only a later shot, or a later sentence, shows somebody laughing or clapping at it. Nothing the idea turns on happens in the first shot beside the introductions, and whoever does it is in frame, with the thing in their hands, while they do it.",
     LAYOUT,
     EXAMPLE,
     CHECK_MANY,

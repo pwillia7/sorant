@@ -9,7 +9,7 @@ take from it. This is a list of ideas to test, not a description of the app.
 - [I Missed Me](https://github.com/vrgamegirl19/VRGDG_CustomNodePack/blob/main/demos/i-missed-me-3d/README.md): one person, the first version of the method.
 - [Face Fix for MiniMax H3](https://github.com/vrgamegirl19/VRGDG_CustomNodePack/blob/main/optional_nodes/face_fix/README.md) and its `HQ_MultiPerson` / `LowVRAM_MultiPerson` workflow files, which the settings below were read from.
 
-Read 2026-12-29. **Nothing here has been rendered by us yet.** Timings and
+Read 2026-12-29. **Outcome, 2026-12-30:** we rendered 43 test videos. The 3D clip never scored better than the same staging plan written as text, and rendering with the text alone was about 40% faster, so the 3D clip is not being added. Shot planning in the director's prompt (`src/lib/workflows/shot-plan.ts`) is what shipped; its two newest rules, on the order of events and whole heads in frame, were only checked in scripts, not in rendered videos. The rest of this file is as written before those tests. Timings and
 quality claims are the author's, on an RTX 5090 (32 GB). Ours is a 3090 (24 GB).
 
 ## How the demo works
