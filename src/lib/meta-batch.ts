@@ -17,6 +17,7 @@
 
 import {
   getHistoryEntries,
+  queueItems,
   type ComfyGraph,
   type ComfyHistoryEntry,
   type ComfyQueue,
@@ -57,9 +58,7 @@ export function isUnfinishedBatch(entry: ComfyHistoryEntry): boolean {
 
 /** Every queue item — running first — that belongs to the run. */
 export function livePasses(queue: ComfyQueue, key: string): unknown[][] {
-  return [...(queue.queue_running ?? []), ...(queue.queue_pending ?? [])].filter(
-    (item) => runKey(graphOf(item)) === key,
-  );
+  return queueItems(queue).filter((item) => runKey(graphOf(item)) === key);
 }
 
 /**

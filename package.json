@@ -8,6 +8,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
     "check:workflows": "tsx scripts/check-workflows.ts",
     "check:nodes": "tsx scripts/check-nodes.ts",
     "sync:models": "tsx scripts/sync-gateway-models.ts",

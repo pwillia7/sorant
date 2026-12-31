@@ -5,6 +5,7 @@ import type { StatusPayload } from "@/app/api/status/route";
 import { api, ApiError } from "@/lib/client";
 import {
   applyRecheck,
+  cancelledJob,
   expireStale,
   learnedEstimateSeconds,
   isActive,
@@ -14,11 +15,13 @@ import {
   readJobs,
   sortJobs,
   writeJobs,
+  type CancelRequest,
   type Job,
   type JobOutput,
   type MusicVideoTag,
 } from "@/lib/jobs";
 import { notify } from "@/lib/notifications";
+import { askStatuses } from "@/lib/status-query";
 import { workflowLabel, type RunModes } from "@/lib/workflows/modes";
 import { REWRITE_MODEL } from "@/lib/workflows/rewrite-model";
 import type { ParamValue, WorkflowSummary } from "@/lib/workflows/types";
@@ -50,9 +53,16 @@ const SETTLE_GRACE_MS = 60_000;
 const MAX_POLL_FAILURES = 3;
 const GIVE_UP_AFTER_MS = 45_000;
 
-/** How many lost runs one recheck asks about, and how many per request. */
+/** How many lost runs a recheck of all of them asks about. */
 const RECHECK_LIMIT = 100;
-const RECHECK_BATCH = 25;
+
+/** Longer than the cancel route is allowed to run. */
+const CANCEL_TIMEOUT_MS = 35_000;
+/**
+ * How long a cancel ComfyUI took may go without the run ending before it is
+ * offered again. ComfyUI only stops between steps, and one can take a minute.
+ */
+const CANCEL_SETTLE_MS = 90_000;
 
 /** Backoff for the nth consecutive failure, capped to stay responsive. */
 function retryDelayMs(failures: number): number {
@@ -121,11 +131,16 @@ export interface JobsController {
   recover: (found: Record<string, { outputs: JobOutput[]; completedAt: number }>) => void;
   /**
    * Ask ComfyUI again about runs this device lost track of — every one, or
-   * these. Resolves to what it said by prompt id, or null when it could not be
-   * asked. See `applyRecheck`.
+   * these. Resolves to what it said by prompt id, with no key for a run it gave
+   * no answer about, or null when it answered about none. See `applyRecheck`.
    */
   recheckLost: (promptIds?: string[]) => Promise<Record<string, StatusPayload> | null>;
-  cancel: (promptId: string) => Promise<void>;
+  /**
+   * Ask ComfyUI to stop a run. It stays in flight until its status says it has
+   * ended: see `Job.cancelRequest`. Resolves to false when ComfyUI could not be
+   * asked, so the run is probably still going.
+   */
+  cancel: (promptId: string) => Promise<boolean>;
   remove: (promptId: string) => void;
   /** Drop several at once, so a day's worth is one state write. */
   removeMany: (promptIds: string[]) => void;
@@ -139,12 +154,20 @@ export interface JobsController {
 /** Fold a poll result into a job, returning the same object when nothing moved. */
 function applyStatus(job: Job, status: StatusPayload | undefined): Job {
   if (!status) return job;
+  // An answer that arrives after the run has ended changes nothing, except
+  // that a result beats a cancel.
+  if (!isActive(job) && !(job.phase === "cancelled" && status.state === "done")) return job;
+
+  const wantsCancel = job.cancelRequest;
+  if (wantsCancel && status.interrupted) {
+    return { ...cancelledJob(job), briefs: status.briefs };
+  }
 
   if (status.state === "done") {
-    if (job.phase === "done") return job;
     return {
       ...job,
       phase: "done",
+      cancelRequest: undefined,
       queuePosition: null,
       outputs: status.outputs,
       briefs: status.briefs,
@@ -153,10 +176,10 @@ function applyStatus(job: Job, status: StatusPayload | undefined): Job {
   }
 
   if (status.state === "error") {
-    if (job.phase === "error") return job;
     return {
       ...job,
       phase: "error",
+      cancelRequest: undefined,
       queuePosition: null,
       error: status.error ?? "The workflow failed while executing.",
       briefs: status.briefs,
@@ -166,9 +189,13 @@ function applyStatus(job: Job, status: StatusPayload | undefined): Job {
 
   if (status.state === "unknown") {
     // Either still settling, or gone for good — ComfyUI restarted and dropped
-    // its history, or it was cancelled outside this app.
+    // its history, or it was cancelled outside this app. A cancel from here
+    // that ComfyUI took explains it at once: a run that never started leaves
+    // no history. One still waiting for its answer waits for that first.
+    if (wantsCancel?.state === "accepted") return cancelledJob(job);
+    if (wantsCancel?.state === "pending") return job;
     if (Date.now() - job.submittedAt < SETTLE_GRACE_MS) return job;
-    if (job.phase === "unknown") return job;
+    if (wantsCancel) return cancelledJob(job);
     return { ...job, phase: "unknown", queuePosition: null };
   }
 
@@ -179,15 +206,24 @@ function applyStatus(job: Job, status: StatusPayload | undefined): Job {
     phase === "running" && job.startedAt === undefined
       ? Date.now()
       : job.startedAt;
+  const cancelRequest =
+    wantsCancel?.state === "accepted" && Date.now() - wantsCancel.at > CANCEL_SETTLE_MS
+      ? {
+          state: "failed" as const,
+          at: Date.now(),
+          error: "ComfyUI took the cancel but has not stopped yet. It stops between steps; you can ask again.",
+        }
+      : wantsCancel;
 
   if (
     job.phase === phase &&
     job.queuePosition === status.queuePosition &&
-    job.startedAt === startedAt
+    job.startedAt === startedAt &&
+    job.cancelRequest === cancelRequest
   ) {
     return job;
   }
-  return { ...job, phase, queuePosition: status.queuePosition, startedAt };
+  return { ...job, phase, queuePosition: status.queuePosition, startedAt, cancelRequest };
 }
 
 export function useJobs(): JobsController {
@@ -274,57 +310,58 @@ export function useJobs(): JobsController {
   useEffect(() => {
     jobsRef.current = jobs;
   }, [jobs]);
-  const recheckInFlight = useRef<Promise<Record<string, StatusPayload> | null> | null>(null);
+  const recheckInFlight = useRef(new Map<string, Promise<StatusPayload | undefined>>());
 
   /**
    * Ask ComfyUI again about runs this device lost track of. See `applyRecheck`.
    *
    * Every lost run when no ids are given, newest first and at most
    * `RECHECK_LIMIT` of them — anything older has almost certainly outlived
-   * ComfyUI's history, and the route takes `RECHECK_BATCH` ids a request. One
-   * check at a time: a second caller while one is in flight shares its answer.
-   * Null when ComfyUI could not be asked, so a caller about to send a run again
-   * can tell "it has no record" from "nobody answered".
+   * ComfyUI's history. Runs asked for by id are all asked about, however many:
+   * a caller that is owed an answer must not have one skipped. Nor are they
+   * checked against `jobsRef`, which a child's effect reads before it is
+   * brought up to date.
+   *
+   * A run already being asked about is not asked about twice: overlapping
+   * callers share its answer, each getting the ids it named.
+   *
+   * An id with no key in the result was not answered. That is not "unknown",
+   * which is ComfyUI saying it has no record, and is no reason to send a run
+   * again. Null when nothing at all could be answered.
    */
   const recheckLost = useCallback(
-    (promptIds?: string[]): Promise<Record<string, StatusPayload> | null> => {
-      if (recheckInFlight.current) return recheckInFlight.current;
-      const wanted = promptIds ? new Set(promptIds) : null;
-      const ids = jobsRef.current
-        .filter((job) => lostTrackOf(job) && (!wanted || wanted.has(job.promptId)))
-        .sort((a, b) => b.submittedAt - a.submittedAt)
-        .slice(0, RECHECK_LIMIT)
-        .map((job) => job.promptId);
-      if (ids.length === 0) return Promise.resolve({});
+    async (promptIds?: string[]): Promise<Record<string, StatusPayload> | null> => {
+      const ids = promptIds
+        ? [...new Set(promptIds)]
+        : jobsRef.current
+            .filter(lostTrackOf)
+            .sort((a, b) => b.submittedAt - a.submittedAt)
+            .slice(0, RECHECK_LIMIT)
+            .map((job) => job.promptId);
+      if (ids.length === 0) return {};
 
-      const check = (async () => {
-        try {
-          const statuses: Record<string, StatusPayload> = {};
-          for (let from = 0; from < ids.length; from += RECHECK_BATCH) {
-            const batch = ids.slice(from, from + RECHECK_BATCH).join(",");
-            const answer = await api<{ statuses: Record<string, StatusPayload> }>(
-              `/api/status?promptIds=${encodeURIComponent(batch)}`,
-            );
-            Object.assign(statuses, answer.statuses);
-          }
+      const asking = recheckInFlight.current;
+      const fresh = ids.filter((id) => !asking.has(id));
+      if (fresh.length > 0) {
+        const check = askStatuses(fresh).then(({ statuses }) => {
+          for (const id of fresh) asking.delete(id);
           setJobs((previous) => {
             const next = previous.map((job) => applyRecheck(job, statuses[job.promptId]));
             return next.some((job, index) => job !== previous[index]) ? next : previous;
           });
           return statuses;
-        } catch {
-          return null;
-        } finally {
-          recheckInFlight.current = null;
-        }
-      })();
-      recheckInFlight.current = check;
-      return check;
+        });
+        for (const id of fresh) asking.set(id, check.then((statuses) => statuses[id]));
+      }
+
+      const answers = await Promise.all(ids.map(async (id) => [id, await asking.get(id)] as const));
+      const answered = answers.filter((answer): answer is readonly [string, StatusPayload] => answer[1] !== undefined);
+      return answered.length > 0 ? Object.fromEntries(answered) : null;
     },
     [],
   );
 
-  // One batched request per tick regardless of how many jobs are in flight,
+  // One request per tick for every 25 jobs in flight, rather than one per job,
   // so a deep queue does not multiply load on the ComfyUI box.
   useEffect(() => {
     if (!activeIds) return;
@@ -343,10 +380,11 @@ export function useJobs(): JobsController {
       if (inFlight) return;
       inFlight = true;
       try {
-        const { statuses } = await api<{
-          statuses: Record<string, StatusPayload>;
-        }>(`/api/status?promptIds=${encodeURIComponent(activeIds)}`);
-        if (cancelled) return;
+        const { statuses, cause } = await askStatuses(activeIds.split(","));
+        // Any answer means the connection is up. Ids without one keep the state
+        // they had and are asked about again next tick, never given up on
+        // while others are being answered.
+        if (cause !== undefined && Object.keys(statuses).length === 0) throw cause;
         failures = 0;
         // The same array back when nothing moved, not a fresh one holding the
         // same objects. `applyStatus` already returns the identical job when a
@@ -364,6 +402,9 @@ export function useJobs(): JobsController {
             ? next
             : previous;
         });
+        // After the answers are in, not before: they hold for every job still
+        // here, whatever joined or left while they were on their way.
+        if (cancelled) return;
         timer = setTimeout(poll, POLL_INTERVAL_MS);
       } catch (cause) {
         if (cancelled) return;
@@ -512,24 +553,54 @@ export function useJobs(): JobsController {
     [],
   );
 
-  const cancel = useCallback(async (promptId: string) => {
-    // Optimistic: the poll loop settles the real state either way, and the
-    // button should not sit there looking unresponsive.
-    setJobs((previous) =>
-      previous.map((job) =>
-        job.promptId === promptId
-          ? { ...job, phase: "cancelled", queuePosition: null, completedAt: Date.now() }
-          : job,
-      ),
-    );
-    try {
-      await api("/api/cancel", {
-        method: "POST",
-        body: JSON.stringify({ promptId }),
-      });
-    } catch {
-      // Best effort — ComfyUI may have finished it in the meantime.
-    }
+  const cancelsInFlight = useRef(new Map<string, Promise<boolean>>());
+  const cancel = useCallback((promptId: string): Promise<boolean> => {
+    const underWay = cancelsInFlight.current.get(promptId);
+    if (underWay) return underWay;
+
+    // Only ever a note on a run that is still open. Its phase is the poll
+    // loop's to settle, from what ComfyUI says, so a result that beats the
+    // cancel is kept and a cancel that never arrived is not taken for one.
+    const note = (request: Omit<CancelRequest, "at">, opening = false) =>
+      setJobs((previous) =>
+        previous.map((job) =>
+          job.promptId === promptId && (opening ? isActive(job) : job.cancelRequest)
+            ? { ...job, cancelRequest: { ...request, at: Date.now() } }
+            : job,
+        ),
+      );
+
+    note({ state: "pending" }, true);
+    const asked = (async () => {
+      try {
+        const { cancelled } = await api<{ cancelled: boolean }>("/api/cancel", {
+          method: "POST",
+          body: JSON.stringify({ promptId }),
+          signal: AbortSignal.timeout(CANCEL_TIMEOUT_MS),
+        });
+        note(
+          cancelled
+            ? { state: "accepted" }
+            : {
+                state: "failed",
+                error: "ComfyUI had nothing to cancel, so this may have just ended. Checking.",
+              },
+        );
+        return true;
+      } catch (cause) {
+        note({
+          state: "failed",
+          error: `Could not cancel this: ${
+            cause instanceof ApiError ? cause.message : "the server did not answer."
+          } It is still being followed, so you can try again.`,
+        });
+        return false;
+      } finally {
+        cancelsInFlight.current.delete(promptId);
+      }
+    })();
+    cancelsInFlight.current.set(promptId, asked);
+    return asked;
   }, []);
 
   const remove = useCallback((promptId: string) => {
@@ -579,6 +650,7 @@ export function useJobs(): JobsController {
 
   const recover = useCallback(
     (found: Record<string, { outputs: JobOutput[]; completedAt: number }>) => {
+      if (Object.keys(found).length === 0) return;
       setJobs((previous) =>
         previous.map((job) => {
           const hit = found[job.promptId];
@@ -591,6 +663,7 @@ export function useJobs(): JobsController {
             completedAt: hit.completedAt,
             error: undefined,
             lostContact: undefined,
+            cancelRequest: undefined,
             recovered: true,
           };
         }),

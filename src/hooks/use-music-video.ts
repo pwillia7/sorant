@@ -306,6 +306,8 @@ function writeProject(kind: PlannedKind, project: MusicVideoProject | null): voi
 /** The gateway's own "try again" answers, as the director node reports them. */
 const TRANSIENT = /AI Gateway request failed \(HTTP (429|5\d\d)\)/;
 const MAX_RETRIES = 2;
+/** How long before asking again about a lost upscale nobody could answer for. */
+const RESUME_RETRY_MS = 30_000;
 
 /**
  * The video a job saved, not a preview of what it read: a run that loads clips
@@ -1419,14 +1421,18 @@ export function useMusicVideo({
               ),
             }
           : latest.current;
-      await Promise.all(
+      const stopped = await Promise.all(
         [...stopping].map((index) => {
           const job = jobFor(current.scenes[index]);
-          return job && (job.phase === "queued" || job.phase === "running")
-            ? jobs.cancel(job.promptId)
-            : Promise.resolve();
+          return job && isActive(job) ? jobs.cancel(job.promptId) : true;
         }),
       );
+      const missed = stopped.filter((ok) => !ok).length;
+      if (missed > 0) {
+        setError(
+          `${missed} scene${missed === 1 ? "" : "s"} could not be cancelled and may still be rendering. Stop again to retry.`,
+        );
+      }
     },
     [jobFor, jobs],
   );
@@ -1522,7 +1528,11 @@ export function useMusicVideo({
       if (!project) return;
       const old = jobFor(project.scenes[index]);
       if (old && (old.phase === "queued" || old.phase === "running")) {
-        await jobs.cancel(old.promptId);
+        // Sending the new one anyway would leave both rendering.
+        if (!(await jobs.cancel(old.promptId))) {
+          setError(`Scene ${index + 1} is still going and could not be cancelled, so it was not sent again. Try again.`);
+          return;
+        }
       }
       let result: Awaited<ReturnType<typeof submitScene>>;
       try {
@@ -1783,6 +1793,11 @@ export function useMusicVideo({
   // again, each scene once. A real failure is left for the button, which says
   // what went wrong.
   const resuming = useRef(false);
+  // Moves to look again at upscales nobody could say anything about. A timer,
+  // since nothing else changes when a question goes unanswered.
+  const [resumeRetry, setResumeRetry] = useState(0);
+  const resumeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(resumeTimer.current), []);
   const upscaling = upscaleJobs.some((job) => job !== undefined && isActive(job));
   const { recover: recoverJobs, recheckLost } = jobs;
   useEffect(() => {
@@ -1797,31 +1812,43 @@ export function useMusicVideo({
       try {
         // Asked by prompt id first: an upscale the connection lost is usually
         // still running or finished, and sending it again would render it
-        // twice. Only one ComfyUI has no record of goes on to the file search
-        // and, failing that, is sent again — and none while ComfyUI cannot be
-        // asked at all.
+        // twice. Only one ComfyUI says it has no record of goes on to the file
+        // search, and only one that search came back empty for is sent again.
+        // No answer to either question is not a no: those are left as they
+        // are and asked about again in a while.
+        const lookAgain = () => {
+          clearTimeout(resumeTimer.current);
+          resumeTimer.current = setTimeout(() => setResumeRetry((n) => n + 1), RESUME_RETRY_MS);
+        };
         const lostIds = lost.flatMap((index) => project.scenes[index].upscalePromptId ?? []);
         const statuses = await recheckLost(lostIds);
-        if (statuses === null) return;
-        const current = jobs.jobs.map((job) => applyRecheck(job, statuses[job.promptId]));
-        const { found } = await recoverUpscales(project, current).catch(() => ({
-          found: {} as Record<string, never>,
-        }));
+        if (statuses === null) return lookAgain();
+        const forgotten = jobs.jobs
+          .map((job) => applyRecheck(job, statuses[job.promptId]))
+          .filter((job) => statuses[job.promptId]?.state === "unknown" && lostTrackOf(job));
+        const { found, unchecked } = await recoverUpscales(project, forgotten);
         recoverJobs(found);
+        if (unchecked.length > 0 || lostIds.some((id) => !statuses[id])) lookAgain();
+
+        // As the project is now: a scene redone, or a video started over,
+        // while the answers were coming is no longer this upscale's.
+        const now = latest.current;
+        if (now?.id !== project.id) return;
+        const absent = new Set(
+          forgotten.map((job) => job.promptId).filter((id) => !found[id] && !unchecked.includes(id)),
+        );
         const resend = lost.filter((index) => {
-          const promptId = project.scenes[index].upscalePromptId;
-          if (!promptId) return true;
-          const known = statuses[promptId]?.state;
-          return (!known || known === "unknown") && !found[promptId];
+          const promptId = now.scenes[index]?.upscalePromptId;
+          return promptId !== undefined && absent.has(promptId);
         });
         if (resend.length > 0 && project.upscaleSize) {
-          await sendUpscales(project.upscaleSize, project.upscaleFrameRate ?? 1, resend);
+          await sendUpscales(project.upscaleSize, project.upscaleFrameRate ?? 1, resend, now);
         }
       } finally {
         resuming.current = false;
       }
     })();
-  }, [online, project, upscaling, upscaleFor, jobs.jobs, recheckLost, recoverJobs, sendUpscales]);
+  }, [online, project, upscaling, upscaleFor, jobs.jobs, recheckLost, recoverJobs, sendUpscales, resumeRetry]);
 
   const lostCount = project
     ? lostScenes(project, (id) => byId.get(id)).length +
@@ -1850,6 +1877,11 @@ export function useMusicVideo({
       // run on the jobs as that answer left them.
       const statuses = await recheckLost(lostJobs.map((job) => job.promptId));
       if (statuses === null) throw new Error("Could not reach ComfyUI to look for the lost scenes.");
+      // The search below matches files to scenes by their order, which only
+      // holds with every lost scene accounted for.
+      if (lostJobs.some((job) => !statuses[job.promptId])) {
+        throw new Error("ComfyUI only answered for some of the lost scenes. Look again in a moment.");
+      }
       const current = jobs.jobs.map((job) => applyRecheck(job, statuses[job.promptId]));
       // The upscales first: found by name, they need nothing the scenes'
       // search can fail for.
@@ -1860,7 +1892,9 @@ export function useMusicVideo({
       const stillMissing = scenes.stillMissing + upscales.stillMissing;
       const count = lost - stillMissing;
       setRecoveryNote(
-        stillMissing === 0
+        upscales.unchecked.length > 0
+          ? `Found ${count} of ${lost}. ${upscales.unchecked.length} could not be looked for just now, so look again before sending them again.`
+          : stillMissing === 0
           ? `Found all ${lost} on the ComfyUI machine.`
           : `Found ${count} of ${lost} on the ComfyUI machine. Render or Upscale sends the rest again.`,
       );

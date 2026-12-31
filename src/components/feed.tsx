@@ -24,6 +24,7 @@ import {
   historyEntries,
   isActive,
   isAudioOnly,
+  isCancelling,
   isFavorite,
   isImageOnly,
   partitionFavorites,
@@ -373,12 +374,19 @@ function Tile({
               {elapsed === null ? "--:--" : timecode(elapsed)}
             </span>
             <span className="label-caps text-screen-muted">
-              {job.phase === "running"
+              {isCancelling(job)
+                ? "Cancelling"
+                : job.phase === "running"
                 ? "Generating"
                 : job.queuePosition
                   ? `Queued · ${job.queuePosition} ahead`
                   : "Queued"}
             </span>
+            {job.cancelRequest?.error ? (
+              <span role="alert" className="line-clamp-2 px-6 text-center text-[12px] leading-snug text-[#ff6b62]">
+                {job.cancelRequest.error}
+              </span>
+            ) : null}
             <span className="absolute inset-x-0 bottom-0 h-1 overflow-hidden bg-white/10">
               {fraction === null ? (
                 job.phase === "running" ? <span className="sweep absolute inset-0" /> : null
@@ -458,7 +466,12 @@ function Tile({
             </IconButton>
           ) : null}
           {active ? (
-            <IconButton label="Cancel this generation" onClick={() => onCancel(job.promptId)} tone="danger">
+            <IconButton
+              label={job.cancelRequest?.error ? "Try cancelling again" : "Cancel this generation"}
+              onClick={() => onCancel(job.promptId)}
+              disabled={isCancelling(job)}
+              tone="danger"
+            >
               <X className="size-4" aria-hidden="true" />
             </IconButton>
           ) : (

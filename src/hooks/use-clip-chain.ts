@@ -406,8 +406,12 @@ export function useClipChain({
   const stop = useCallback(async () => {
     if (!project) return;
     setProject({ ...project, paused: true });
+    let missed = 0;
     for (const job of windowJobs) {
-      if (job && (job.phase === "queued" || job.phase === "running")) await jobs.cancel(job.promptId);
+      if (job && (job.phase === "queued" || job.phase === "running") && !(await jobs.cancel(job.promptId))) missed += 1;
+    }
+    if (missed > 0) {
+      setError(`${missed} part${missed === 1 ? "" : "s"} could not be cancelled and may still be rendering. Cancel from the library to retry.`);
     }
   }, [project, windowJobs, jobs]);
 

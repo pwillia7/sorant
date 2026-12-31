@@ -193,9 +193,24 @@ order. Each carries its own progress, queue position and cancel button.
 *global* interrupt in ComfyUI — it kills whatever happens to be executing,
 which with a queue may not be the job you cancelled. Newer ComfyUI has
 `POST /api/jobs/{id}/cancel`, which handles either state in one idempotent
-call; older builds fall back to de-queueing *and* interrupting with an explicit
-`prompt_id`, both of which are no-ops when they do not apply. Either way
-nothing else in the queue is touched.
+call. Older builds answer 200 to a removal or an interrupt whether or not it did
+anything, so there the queue is read first to know which one applies, and again
+after a removal, in case the run started in between. Before 0.3.57 ComfyUI
+ignores the `prompt_id`, so a running prompt on one of those is refused rather
+than interrupted. Either way nothing else in the queue is touched.
+
+**A cancel is a request, not a result.** The job stays in flight and polled,
+with the request noted on it (`Job.cancelRequest`), until ComfyUI's own answer
+says how it ended:
+
+| What comes back | The job |
+| --- | --- |
+| Interrupted, or no record of it (a queued run taken out leaves none) | Cancelled |
+| Finished first | Done, with its result |
+| The cancel failed, timed out, or found nothing to stop | Still followed, with the reason and Cancel offered again |
+| Accepted, but still going after 90 seconds | The same |
+
+A run someone cancelled is never taken for a lost one, so nothing sends it again.
 
 **Progress is an estimate, and the API cannot do better.** A running job in
 ComfyUI's HTTP API reports only its id, status, priority and creation time —
@@ -281,15 +296,23 @@ than dropping values someone is trying to reconstruct from — and the button is
 withheld entirely when that workflow is no longer registered, since there would
 be nothing to load into.
 
-Active jobs are polled in **one batched request** regardless of how many are in
-flight — `/api/status?promptIds=a,b,c` reads the queue once and resolves every
-id against it, so a deep queue does not multiply load on the GPU box.
+Active jobs are polled in **batches of 25** — `/api/status?promptIds=a,b,c`
+reads the queue once and resolves every id against it, so a deep queue does not
+multiply load on the GPU box. The route refuses more than 25 rather than cutting
+the list short; `askStatuses` in `status-query.ts` does the splitting, for polls
+and rechecks alike. A batch that fails costs only its own jobs that tick. An id
+whose lookup failed is listed in `unanswered` and left out of `statuses`: that
+is not `unknown`, which means ComfyUI looked and has no record.
+
+**How a run ended is read before what it left.** A loader reports the clip it
+read as an output, so an interrupted run always had "a file". Only what a run
+saved counts as its result; a preview does where the graph saves nothing.
 
 **A job is given up on if the connection goes, rather than polled forever.**
 Failed status checks are retried with a backoff, and once there have been at
 least three in a row spanning at least 45 seconds — roughly a minute in practice,
-either way — every job in flight is marked failed and sent a cancel. Both
-conditions are needed: a refused connection answers instantly, so a count alone
+either way — every job in flight is marked failed. One answer about any job
+resets that. Both conditions are needed: a refused connection answers instantly, so a count alone
 would kill a good render over a few seconds of nothing, while an unreachable host
 is usually blackholed rather than refused, and a single check then burns the
 route's whole 20-second ComfyUI timeout, which is not evidence of anything yet.
@@ -306,7 +329,7 @@ ComfyUI restarts, so asking again is the whole recovery. `recheckLost` in
 `use-jobs.ts` does it on load and each time the header's health check goes from
 unreachable to reachable, for every lost run of any kind: music, video, image,
 edit, upscale. A lost run is one given up on this way, or marked `unknown`. Up to
-the 100 newest are checked, 25 to a request. What ComfyUI says replaces the lost
+the 100 newest are checked; runs asked about by id are all checked. What ComfyUI says replaces the lost
 state (`applyRecheck` in `jobs.ts`):
 
 - **Finished:** the run gets its outputs, stamped with ComfyUI's own finish
@@ -322,8 +345,10 @@ run on demand and says so when ComfyUI has no record of it.
 A run is only gone for good when ComfyUI restarted before it was asked about.
 The music video goes one step further for its own scenes and upscales: it finds
 their files on the box (`src/lib/music-video/recover.ts`). It still asks by
-prompt id first, and resends a lost upscale only when ComfyUI has no record of
-it, so a render still running is never sent twice.
+prompt id first, and resends a lost upscale only when ComfyUI says it has no
+record of it and the search for its file came back empty. A question that failed
+or timed out is asked again after 30 seconds, never taken for a no, so a render
+still running is not sent twice.
 
 **Desktop notifications.** The bell in the header opts in (the permission prompt
 has to be tied to a click, which is why it is a button). Each finished or failed
@@ -432,6 +457,7 @@ and then to localhost — which is what `next dev` wants anyway.
 | `pnpm dev` | Dev server |
 | `pnpm build` | Production build |
 | `pnpm typecheck` | `tsc --noEmit` |
+| `pnpm test` | How jobs are cancelled, polled and recovered, against a mocked ComfyUI. Needs nothing but this repo. |
 | `pnpm check:workflows` | Validate param→graph mappings. Needs nothing but this repo. |
 | `pnpm check:nodes` | Ask your ComfyUI whether it has the classes and models the graphs name, whether it holds a gateway key, and whether every offered rewrite model is still in the catalog. Needs `COMFY_URL`. |
 | `pnpm sync:models` | Rebuild the rewrite-model list from the gateway's live catalog. Also runs before every `pnpm build`. |

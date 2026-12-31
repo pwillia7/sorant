@@ -19,7 +19,7 @@ import {
 import { useState, type ReactNode } from "react";
 import type { MusicVideoController } from "@/hooks/use-music-video";
 import { withToken } from "@/lib/client";
-import { formatDuration, totalRenderMs, type Job } from "@/lib/jobs";
+import { formatDuration, isCancelling, totalRenderMs, type Job } from "@/lib/jobs";
 import {
   carriesOn,
   chainStale,
@@ -515,6 +515,13 @@ function SceneStatus({ job }: { job: Job | undefined }) {
     return (
       <Badge>
         <Circle {...icon} /> not rendered
+      </Badge>
+    );
+  }
+  if (isCancelling(job)) {
+    return (
+      <Badge tone="warning">
+        <Ban {...icon} /> cancelling
       </Badge>
     );
   }

@@ -127,7 +127,13 @@ async function runFiles(run: string): Promise<OutputFile[]> {
       const ref = { filename, subfolder, type: "output" };
       const stat = await statFile(ref);
       if (!stat) return null;
-      const seconds = await mp4Seconds((from, to) => readFileRange(ref, from, to)).catch(() => null);
+      // Only a file that makes no sense counts as unfinished. One that could
+      // not be read is a failed lookup, and has to be said to be: a caller
+      // renders the run again when told there is no file.
+      const seconds = await mp4Seconds((from, to) => readFileRange(ref, from, to)).catch((cause) => {
+        if (cause instanceof RangeError) return null;
+        throw cause;
+      });
       return seconds === null ? null : { ...stat, seconds };
     }),
   );

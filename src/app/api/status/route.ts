@@ -1,8 +1,10 @@
 import { unauthorized } from "@/lib/auth";
 import {
   collectOutputs,
+  ComfyError,
   getHistoryEntry,
   getQueue,
+  outputKind,
   type ComfyFileRef,
   type ComfyHistoryEntry,
   type ComfyQueue,
@@ -15,6 +17,7 @@ import {
   runKey,
 } from "@/lib/meta-batch";
 import { ParamError } from "@/lib/params";
+import { MAX_STATUS_IDS } from "@/lib/status-limit";
 import { briefsFrom } from "@/lib/workflows/brief";
 
 export const dynamic = "force-dynamic";
@@ -34,6 +37,11 @@ export interface StatusPayload {
   outputs: Array<ComfyFileRef & { url: string }>;
   error?: string;
   /**
+   * With `error`: the run was stopped rather than failing. What tells a cancel
+   * that worked from a render that broke while it was being cancelled.
+   */
+  interrupted?: true;
+  /**
    * What each director wrote, by title, once the run is finished. On a failed
    * run too, where it is often the explanation — a brief that came back as a
    * refusal is a run that rendered something nobody asked for.
@@ -46,9 +54,6 @@ export interface StatusPayload {
    */
   finishedAt?: number;
 }
-
-/** Guards against an oversized fan-out of history lookups. */
-const MAX_BATCH = 25;
 
 /** Build the proxied URL the <video> element will actually load. */
 function mediaUrl(ref: ComfyFileRef): string {
@@ -93,6 +98,20 @@ function wasInterrupted(entry: ComfyHistoryEntry): boolean {
       (message) => Array.isArray(message) && message[0] === "execution_interrupted",
     )
   );
+}
+
+/** Why a run that did not succeed ended, or null for one that did. */
+function endedBadly(entry: ComfyHistoryEntry): Pick<StatusPayload, "error" | "interrupted"> | null {
+  const failure = extractError(entry);
+  if (failure) return { error: failure };
+  if (wasInterrupted(entry)) {
+    return { error: "The run was stopped before it finished.", interrupted: true };
+  }
+  // No message to quote, but ComfyUI marked it failed all the same.
+  if (entry.status?.status_str === "error") {
+    return { error: "The workflow failed while executing." };
+  }
+  return null;
 }
 
 /** The timestamp ComfyUI put on the message that ended the run, if any. */
@@ -141,6 +160,7 @@ async function statusFor(
           queuePosition: null,
           outputs: [],
           error: `The run stopped after ${run.passes} of its batches without finishing the file — it was interrupted, or ComfyUI restarted.`,
+          interrupted: true,
         };
       }
       // An interrupted pass records no error, only that it stopped — which
@@ -151,6 +171,7 @@ async function statusFor(
           queuePosition: null,
           outputs: [],
           error: "The run was stopped partway through, so its file was never finished.",
+          interrupted: true,
         };
       }
       entry = run.entry;
@@ -158,17 +179,29 @@ async function statusFor(
   }
 
   if (entry) {
-    const failure = extractError(entry);
-    const outputs = collectOutputs(entry);
     const briefs = briefsFrom(entry);
     const finishedAt = finishedAtOf(entry);
 
-    if (failure) {
+    // How it ended before what it left: a run that failed or was stopped still
+    // reports whatever its loaders read and anything it had already saved.
+    const ended = endedBadly(entry);
+    if (ended) {
+      return { state: "error", queuePosition: null, outputs: [], ...ended, briefs, finishedAt };
+    }
+
+    const files = collectOutputs(entry);
+    const saves = savesAFile(entry);
+    const saved = files.filter((ref) => outputKind(ref) === "saved");
+    // A tool that saves nothing on purpose has its preview for a result. One
+    // that was meant to save has not finished for having previewed something.
+    const outputs =
+      saved.length > 0 || saves ? saved : files.filter((ref) => outputKind(ref) === "preview");
+
+    if (outputs.length > 0) {
       return {
-        state: "error",
+        state: "done",
         queuePosition: null,
-        outputs: [],
-        error: failure,
+        outputs: outputs.map((ref) => ({ ...ref, url: mediaUrl(ref) })),
         briefs,
         finishedAt,
       };
@@ -178,18 +211,13 @@ async function statusFor(
     // finished when its director has written. Told apart by what was queued:
     // no node in it saves a file, so nothing was ever going to come back but
     // the brief.
-    if (
-      entry.status?.completed &&
-      outputs.length === 0 &&
-      Object.keys(briefs).length > 0 &&
-      !savesAFile(entry)
-    ) {
+    if (entry.status?.completed && Object.keys(briefs).length > 0 && !saves) {
       return { state: "done", queuePosition: null, outputs: [], briefs, finishedAt };
     }
 
     // A completed prompt with nothing to show means the graph has no save
     // node wired to an output, which is a workflow bug worth naming.
-    if (entry.status?.completed && outputs.length === 0) {
+    if (entry.status?.completed) {
       return {
         state: "error",
         queuePosition: null,
@@ -197,16 +225,6 @@ async function statusFor(
         briefs,
         error:
           "The workflow finished but produced no file. Check that a save node (SaveVideo, SaveWEBM or VHS_VideoCombine) is connected in the graph.",
-      };
-    }
-
-    if (outputs.length > 0) {
-      return {
-        state: "done",
-        queuePosition: null,
-        outputs: outputs.map((ref) => ({ ...ref, url: mediaUrl(ref) })),
-        briefs,
-        finishedAt,
       };
     }
   }
@@ -246,6 +264,16 @@ export async function GET(request: Request) {
       throw new ParamError("promptId or promptIds is required.");
     }
 
+    const ids = [...new Set((batch ?? "").split(",").map((id) => id.trim()).filter(Boolean))];
+    // Said rather than cut short: an id dropped without a word looks to its
+    // asker like a run nobody has heard of. The app sends chunks of this size.
+    if (!single && ids.length > MAX_STATUS_IDS) {
+      throw new ParamError(
+        `At most ${MAX_STATUS_IDS} promptIds can be asked about at once; got ${ids.length}. Send them in batches.`,
+        "promptIds",
+      );
+    }
+
     // One queue read serves every id in the request.
     const queue = await getQueue();
 
@@ -253,31 +281,41 @@ export async function GET(request: Request) {
       return Response.json(await statusFor(single, queue));
     }
 
-    const ids = batch!
-      .split(",")
-      .map((id) => id.trim())
-      .filter(Boolean)
-      .slice(0, MAX_BATCH);
+    // One lookup failing is that id's alone. It is named in `unanswered`, not
+    // called unknown: "could not ask" and "no record of it" are different
+    // answers, and a caller may send a run again on the second.
+    const answers = await Promise.allSettled(ids.map((id) => statusFor(id, queue)));
+    const statuses: Record<string, StatusPayload> = {};
+    const unanswered: string[] = [];
+    let cause: unknown;
+    answers.forEach((answer, index) => {
+      if (answer.status === "fulfilled") {
+        statuses[ids[index]] = answer.value;
+        return;
+      }
+      unanswered.push(ids[index]);
+      cause = answer.reason;
+      if (!(cause instanceof ComfyError)) console.error("Could not read a run's status:", cause);
+    });
+    if (unanswered.length > 0 && unanswered.length === ids.length) throw cause;
 
-    const entries = await Promise.all(
-      ids.map(async (id) => [id, await statusFor(id, queue)] as const),
-    );
-
-    return Response.json({ statuses: Object.fromEntries(entries) });
+    return Response.json({ statuses, unanswered });
   } catch (error) {
     return errorResponse(error);
   }
 }
 
-/** Node classes that write a file: every core Save*, and VHS's combine. */
+/** Node classes that write a file: every core Save*, and VHS's combine unless it is told not to. */
 const SAVES = /^Save|^VHS_VideoCombine$/;
 
 /** Whether the graph a history entry ran has anything in it that saves a file. */
 function savesAFile(entry: ComfyHistoryEntry): boolean {
   const queued = Array.isArray(entry.prompt)
-    ? (entry.prompt[2] as Record<string, { class_type?: string }> | undefined)
+    ? (entry.prompt[2] as Record<string, { class_type?: string; inputs?: Record<string, unknown> }> | undefined)
     : undefined;
   // Unknown is treated as "it does", which keeps the old, stricter answer.
   if (!queued) return true;
-  return Object.values(queued).some((node) => SAVES.test(node.class_type ?? ""));
+  return Object.values(queued).some(
+    (node) => SAVES.test(node.class_type ?? "") && node.inputs?.save_output !== false,
+  );
 }

@@ -886,7 +886,9 @@ export function useLongSwap({
     if (!project) return;
     setProject({ ...project, paused: true });
     const active = segmentJobs.find((job) => job && (job.phase === "queued" || job.phase === "running"));
-    if (active) await jobs.cancel(active.promptId);
+    if (active && !(await jobs.cancel(active.promptId))) {
+      setError("The segment could not be cancelled and may still be rendering. Cancel it from the library to retry.");
+    }
   }, [project, segmentJobs, jobs]);
 
   const join = useCallback(async () => {

@@ -6,6 +6,7 @@
  * http:// origin, so all traffic is proxied through our route handlers.
  */
 
+import { compareVersions, parseVersion } from "./comfy-version";
 import { comfyApiToken, comfyAuthHeaders, comfyUrl } from "./env";
 
 /** A node in ComfyUI's "API format" graph, as exported by Save (API Format). */
@@ -52,6 +53,8 @@ export class ComfyError extends Error {
     message: string,
     readonly status: number,
     readonly detail?: unknown,
+    /** What ComfyUI itself answered, where it did: `status` is what we answer. */
+    readonly upstream?: number,
   ) {
     super(message);
     this.name = "ComfyError";
@@ -121,6 +124,7 @@ async function comfyFetch(
       `ComfyUI returned ${response.status} for ${path}${body ? `: ${body.slice(0, 500)}` : ""}`,
       response.status === 404 ? 404 : 502,
       body,
+      response.status,
     );
   }
 
@@ -246,14 +250,34 @@ export async function interruptPrompt(promptId: string): Promise<void> {
   });
 }
 
+/** Every live queue item, running first. */
+export function queueItems(queue: ComfyQueue): unknown[][] {
+  return [...(queue.queue_running ?? []), ...(queue.queue_pending ?? [])];
+}
+
+/** Where a prompt is in the queue, or null when it is in neither half. */
+function placeInQueue(queue: ComfyQueue, promptId: string): "running" | "pending" | null {
+  const has = (items: unknown[][] | undefined) => items?.some((item) => item[1] === promptId);
+  return has(queue.queue_running) ? "running" : has(queue.queue_pending) ? "pending" : null;
+}
+
+/** The first ComfyUI whose /interrupt reads the prompt id it is sent. */
+const TARGETED_INTERRUPT = "0.3.57";
+
 /**
- * Cancel a prompt whatever state it is in.
+ * Cancel a prompt whatever state it is in. True when ComfyUI took a live one
+ * off the queue or was told to stop it, false when it had no such prompt to
+ * cancel — finished already, or never heard of. Throws when it could not be
+ * asked or did not do it.
+ *
+ * True is not "stopped": a running prompt ends at the next point ComfyUI looks,
+ * and may finish first. Its status is what says how it ended.
  *
  * Newer ComfyUI has a jobs API that handles both states in one idempotent
- * call. Older builds do not, so fall back to doing both halves unconditionally:
- * de-queueing is a no-op for a running prompt and the targeted interrupt is a
- * no-op for a pending one, so there is no state to check and no window in
- * which the job can move between the check and the action.
+ * call. Older builds do not, and answer 200 to a removal or an interrupt
+ * whether or not it did anything, so there the queue is read to know which one
+ * applies, and read again after a removal: the prompt may have started in
+ * between, and is then interrupted.
  */
 export async function cancelPrompt(promptId: string): Promise<boolean> {
   try {
@@ -261,16 +285,34 @@ export async function cancelPrompt(promptId: string): Promise<boolean> {
       `/api/jobs/${encodeURIComponent(promptId)}/cancel`,
       { method: "POST", timeoutMs: 20_000 },
     );
-    return result?.cancelled ?? true;
+    return result?.cancelled === true;
   } catch (error) {
     // Anything other than "this build has no jobs API" is a real failure.
     if (!(error instanceof ComfyError) || error.status !== 404) throw error;
   }
 
-  await Promise.all([
-    deleteFromQueue(promptId).catch(() => undefined),
-    interruptPrompt(promptId).catch(() => undefined),
-  ]);
+  let place = placeInQueue(await getQueue(), promptId);
+  if (place === null) return false;
+  if (place === "pending") {
+    await deleteFromQueue(promptId);
+    place = placeInQueue(await getQueue(), promptId);
+    if (place === null) return true;
+    if (place === "pending") {
+      throw new ComfyError("ComfyUI did not take this run out of its queue.", 502);
+    }
+  }
+
+  // Before 0.3.57 the prompt id is ignored and whatever is running stops —
+  // someone else's render, if this one ended a moment ago.
+  const stats = (await systemStats()) as { system?: { comfyui_version?: string } } | null;
+  const version = parseVersion(stats?.system?.comfyui_version);
+  if (!version || compareVersions(version, parseVersion(TARGETED_INTERRUPT)!) < 0) {
+    throw new ComfyError(
+      `This ComfyUI cannot stop one running generation without risking another. Update it to ${TARGETED_INTERRUPT} or later, or stop it on the machine itself.`,
+      501,
+    );
+  }
+  await interruptPrompt(promptId);
   return true;
 }
 
@@ -576,9 +618,16 @@ export async function readFileRange(
   start: number,
   end: number,
 ): Promise<Uint8Array> {
-  const response = await viewFile(ref, {
-    headers: { Range: `bytes=${start}-${end - 1}` },
-  });
+  let response: Response;
+  try {
+    response = await viewFile(ref, {
+      headers: { Range: `bytes=${start}-${end - 1}` },
+    });
+  } catch (error) {
+    // Asked for bytes past the end: there are none, which is an answer.
+    if (error instanceof ComfyError && error.upstream === 416) return new Uint8Array();
+    throw error;
+  }
   const bytes = new Uint8Array(await response.arrayBuffer());
   // A server that ignores Range sends the whole file from the start.
   return response.status === 206 ? bytes : bytes.subarray(start, end);
@@ -593,6 +642,17 @@ const VIDEO_EXTENSIONS = /\.(mp4|webm|mkv|mov|m4v|gif|webp)$/i;
 const KEY_PRIORITY = ["videos", "gifs", "animated", "images", "audio"];
 /** A SaveAudio or SaveVideo prefix ending in "raw": "voice_part_raw_00001_.flac". */
 const RAW_OUTPUT = /_raw_\d+_?\.\w+$/;
+
+/**
+ * Whether a file is one the run saved, one it only previewed, or one it read.
+ * A loader reports its input as an output, so a run that got no further than
+ * loading its clip has one of those and nothing made. No type is a save, as
+ * everywhere else here.
+ */
+export function outputKind(ref: ComfyFileRef): "saved" | "preview" | "input" {
+  const type = ref.type || "output";
+  return type === "output" ? "saved" : type === "input" ? "input" : "preview";
+}
 
 export function collectOutputs(entry: ComfyHistoryEntry): ComfyFileRef[] {
   const files: Array<{ ref: ComfyFileRef; rank: number }> = [];

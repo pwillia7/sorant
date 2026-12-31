@@ -21,6 +21,7 @@ import {
   clockMs,
   formatDuration,
   isAudioOnly,
+  isCancelling,
   isImageOnly,
   isFavorite,
   type Job,
@@ -320,8 +321,13 @@ function InFlight({
           ) : null
         }
       >
-        <Button size="sm" variant="danger" onClick={() => onCancel(job.promptId)}>
-          Cancel
+        {job.cancelRequest?.error ? (
+          <span role="alert" className="text-[12px] text-danger">
+            {job.cancelRequest.error}
+          </span>
+        ) : null}
+        <Button size="sm" variant="danger" onClick={() => onCancel(job.promptId)} disabled={isCancelling(job)}>
+          {isCancelling(job) ? "Cancelling…" : job.cancelRequest ? "Try cancelling again" : "Cancel"}
         </Button>
       </Transport>
     </div>
@@ -394,7 +400,9 @@ function CheckAgain({
     setChecking(false);
     if (statuses === null) {
       onNote("Could not reach ComfyUI. Check the connection and try again.");
-    } else if (!statuses[job.promptId] || statuses[job.promptId].state === "unknown") {
+    } else if (!statuses[job.promptId]) {
+      onNote("ComfyUI did not answer about this run. Try again.");
+    } else if (statuses[job.promptId].state === "unknown") {
       onNote("ComfyUI has no record of this run — it was probably restarted since.");
     }
   };

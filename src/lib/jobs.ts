@@ -144,6 +144,17 @@ export interface Job {
    * failed — it may well have finished on the box. See `lostTrackOf`.
    */
   lostContact?: boolean;
+  /**
+   * A cancel someone asked for that has not settled. The run stays in flight,
+   * and polled, until ComfyUI's own answer says how it ended: it may finish
+   * first, or the cancel may never have arrived. Gone once it has ended.
+   *
+   * - `pending`: asked, no answer yet.
+   * - `accepted`: ComfyUI took it. A running prompt still has to stop.
+   * - `failed`: it did not work, for the reason in `error`, and can be asked
+   *   for again. Kept because one that timed out may have landed all the same.
+   */
+  cancelRequest?: CancelRequest;
   /** Its output was found on the box after the fact rather than reported. */
   recovered?: boolean;
   /**
@@ -154,6 +165,14 @@ export interface Job {
   runKey?: string;
   resolved: Record<string, ParamValue>;
   estimatedSeconds: number | null;
+}
+
+/** See `Job.cancelRequest`. */
+export interface CancelRequest {
+  state: "pending" | "accepted" | "failed";
+  /** When it got to this state. */
+  at: number;
+  error?: string;
 }
 
 /** See `Job.musicVideo`. */
@@ -224,6 +243,28 @@ export function isActive(job: Job): boolean {
   return job.phase === "queued" || job.phase === "running";
 }
 
+/** Whether a cancel is under way: asked for, and not known to have failed. */
+export function isCancelling(job: Job): boolean {
+  return isActive(job) && job.cancelRequest !== undefined && job.cancelRequest.state !== "failed";
+}
+
+/**
+ * A run ended by the cancel someone asked for. The sign is either ComfyUI
+ * recording it as interrupted, or having no record of it: a prompt taken out
+ * of the queue before it started leaves none.
+ */
+export function cancelledJob(job: Job, now = Date.now()): Job {
+  return {
+    ...job,
+    phase: "cancelled",
+    queuePosition: null,
+    completedAt: now,
+    error: undefined,
+    lostContact: undefined,
+    cancelRequest: undefined,
+  };
+}
+
 export function isFavorite(job: Job): boolean {
   return job.favorite === true;
 }
@@ -275,7 +316,9 @@ export function lostTrackOf(job: Job): boolean {
  * outright: a finished run gets its outputs, a failed one its real error, and
  * one still queued or running goes back to being polled. An `unknown` answer
  * changes nothing — the run stays as it was, with its Try again button, and
- * the music video's file search is still there for it.
+ * the music video's file search is still there for it. Unless someone had
+ * cancelled it: then being gone is what they asked for, and it must not be
+ * taken for a lost run to send again.
  *
  * The finish time is ComfyUI's, held between submitting and now so another
  * machine's clock cannot put it somewhere impossible. The moment of asking
@@ -287,6 +330,9 @@ export function applyRecheck(
   now = Date.now(),
 ): Job {
   if (!status || !lostTrackOf(job)) return job;
+  if (job.cancelRequest && (status.interrupted || status.state === "unknown")) {
+    return cancelledJob(job, now);
+  }
   const cleared = {
     ...job,
     queuePosition: null,
@@ -301,6 +347,7 @@ export function applyRecheck(
       return {
         ...cleared,
         phase: "done",
+        cancelRequest: undefined,
         outputs: status.outputs,
         briefs: status.briefs ?? job.briefs,
         completedAt: finished,
@@ -309,6 +356,7 @@ export function applyRecheck(
       return {
         ...cleared,
         phase: "error",
+        cancelRequest: undefined,
         outputs: [],
         error: status.error ?? "The workflow failed while executing.",
         briefs: status.briefs ?? job.briefs,
@@ -335,6 +383,7 @@ export interface RecheckStatus {
   queuePosition: number | null;
   outputs: JobOutput[];
   error?: string;
+  interrupted?: true;
   briefs?: Record<string, string>;
   finishedAt?: number;
 }
@@ -488,6 +537,19 @@ export function readJobs(): Job[] {
       .map(({ remixOf, ...job }) =>
         job.derivedFrom === undefined && remixOf !== undefined
           ? { ...job, derivedFrom: remixOf }
+          : job,
+      )
+      // The page that was waiting on this answer is gone.
+      .map((job) =>
+        job.cancelRequest?.state === "pending"
+          ? {
+              ...job,
+              cancelRequest: {
+                ...job.cancelRequest,
+                state: "failed" as const,
+                error: "The page closed before the cancel was answered. Cancel again if it is still going.",
+              },
+            }
           : job,
       );
   } catch {
