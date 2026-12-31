@@ -219,6 +219,14 @@ which Vercel functions cannot proxy. So the remaining-time readout is the
 median render time of that workflow's last few runs on this device, measured
 from when rendering *started* rather than when the job was queued.
 
+**A poll reads the queue once, and history only for what is not in it.** ComfyUI
+moves a prompt from running to its history in one step, so a run that is in the
+queue has no result to look up, and any number of live runs cost one request per
+25. What is missing from the queue is looked up afterwards, eight at a time. A
+batched run between passes is found in the queue by its name; only one with
+nothing left there needs the recent history, which is a couple of megabytes, and
+the runs in one request share that read. Nothing is kept between requests.
+
 **History is kept per device** in IndexedDB, with each run's prompt,
 settings and result. Only the *reference* is stored, never the video: the file
 stays on the ComfyUI box and streams through `/api/media` on demand. Storing
@@ -547,6 +555,7 @@ and then to localhost — which is what `next dev` wants anyway.
 | `pnpm build` | Production build |
 | `pnpm typecheck` | `tsc --noEmit` |
 | `pnpm test` | How jobs are cancelled, polled and recovered, and how projects are stored, shared between tabs and carried on, against a mocked ComfyUI. Needs nothing but this repo. |
+| `pnpm bench:traffic` | What polling, hand-offs and large files cost: requests by endpoint, bytes each way, time and peak memory. Synthetic, against a stand-in on this machine; it refuses to reach anything else. The memory half needs Linux. `--json <file>` keeps the numbers. To compare with an older version, copy `scripts/bench-traffic.ts` and `scripts/lib/local-only.ts` into a checkout of it. |
 | `pnpm check:workflows` | Validate param→graph mappings. Needs nothing but this repo. |
 | `pnpm check:nodes` | Ask your ComfyUI whether it has the classes and models the graphs name, whether it holds a gateway key, and whether every offered rewrite model is still in the catalog. Needs `COMFY_URL`. |
 | `pnpm sync:models` | Rebuild the rewrite-model list from the gateway's live catalog. Also runs before every `pnpm build`. |

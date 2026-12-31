@@ -2,6 +2,7 @@ import { unauthorized } from "@/lib/auth";
 import {
   collectOutputs,
   ComfyError,
+  getHistoryEntries,
   getHistoryEntry,
   getQueue,
   outputKind,
@@ -13,6 +14,7 @@ import { errorResponse } from "@/lib/errors";
 import {
   followRun,
   graphOf,
+  HISTORY_WINDOW,
   isUnfinishedBatch,
   runKey,
 } from "@/lib/meta-batch";
@@ -132,17 +134,68 @@ function promptIdOf(entry: unknown): string | undefined {
   return Array.isArray(entry) ? (entry[1] as string | undefined) : undefined;
 }
 
+/** How long an answer may take in all: inside `maxDuration`, so there is one. */
+const ANSWER_WITHIN_MS = 27_000;
+/** How long ComfyUI gets for any one question. */
+const LOOKUP_MS = 20_000;
+/** How many history lookups go to ComfyUI at once. It answers them one by one anyway. */
+const LOOKUPS_AT_ONCE = 8;
+
+/** What one request to this route has read, shared by the ids in it. Never kept past it. */
+interface Snapshot {
+  queue: ComfyQueue;
+  /** Where each live prompt is, by id. */
+  live: Map<string, StatusPayload>;
+  /** The recent history, read once, the first time something needs it. */
+  recent: () => Promise<Record<string, ComfyHistoryEntry>>;
+  /** What a lookup may still take. Throws once there is no time for another. */
+  timeLeft: () => number;
+}
+
+async function takeSnapshot(): Promise<Snapshot> {
+  const deadline = Date.now() + ANSWER_WITHIN_MS;
+  const timeLeft = () => {
+    const left = deadline - Date.now();
+    if (left <= 0) throw new ComfyError("ComfyUI took too long to say how every run is going.", 502);
+    return Math.min(LOOKUP_MS, left);
+  };
+  const queue = await getQueue();
+
+  const live = new Map<string, StatusPayload>();
+  // In run order. ComfyUI hands the pending list back in its heap's order,
+  // which is not the order it will run them in — with a dozen music video
+  // scenes queued, the seventh read as twelfth. Each item leads with the number
+  // it runs by.
+  [...(queue.queue_pending ?? [])]
+    .sort((a, b) => Number(a[0]) - Number(b[0]))
+    .forEach((item, queuePosition) => {
+      const id = promptIdOf(item);
+      if (id && !live.has(id)) live.set(id, { state: "queued", queuePosition, outputs: [] });
+    });
+  for (const item of queue.queue_running ?? []) {
+    const id = promptIdOf(item);
+    if (id) live.set(id, { state: "running", queuePosition: null, outputs: [] });
+  }
+
+  let recent: ReturnType<Snapshot["recent"]> | undefined;
+  return { queue, live, timeLeft, recent: () => (recent ??= (async () => getHistoryEntries(HISTORY_WINDOW, timeLeft()))()) };
+}
+
 /**
- * Resolve one prompt against an already-fetched queue, so a batch costs a
+ * Resolve one prompt against an already-taken snapshot, so a batch costs a
  * single /queue call rather than one per job.
+ *
+ * The queue first. ComfyUI moves a prompt from running to its history in one
+ * step, under a lock, so one that is in the queue has no result to look up. The
+ * snapshot is a moment old by the time it is used: a run that ended since reads
+ * as running until the next poll. One that is *not* in it is looked up after,
+ * never before, so a run that ended in between is found.
  */
-async function statusFor(
-  promptId: string,
-  queue: ComfyQueue,
-): Promise<StatusPayload> {
-  // History is authoritative: a finished prompt lands here whether it
-  // succeeded or failed, so check it before the queue.
-  let entry = await getHistoryEntry(promptId);
+async function statusFor(promptId: string, snapshot: Snapshot): Promise<StatusPayload> {
+  const live = snapshot.live.get(promptId);
+  if (live) return live;
+
+  let entry = await getHistoryEntry(promptId, snapshot.timeLeft());
 
   // The first slice of a batched run, which finishes long before the run
   // does. The rest of the run carries on under prompt ids this app never saw,
@@ -150,7 +203,7 @@ async function statusFor(
   if (entry && isUnfinishedBatch(entry) && !extractError(entry)) {
     const key = runKey(graphOf(entry.prompt));
     if (key) {
-      const run = await followRun(key, queue);
+      const run = await followRun(key, snapshot.queue, snapshot.recent);
       if (run.state === "running") {
         return { state: "running", queuePosition: null, outputs: [] };
       }
@@ -229,23 +282,6 @@ async function statusFor(
     }
   }
 
-  if (queue.queue_running?.some((item) => promptIdOf(item) === promptId)) {
-    return { state: "running", queuePosition: null, outputs: [] };
-  }
-
-  // In run order. ComfyUI hands the pending list back in its heap's order,
-  // which is not the order it will run them in — with a dozen music video
-  // scenes queued, the seventh read as twelfth. Each item leads with the number
-  // it runs by.
-  const pendingIndex =
-    [...(queue.queue_pending ?? [])]
-      .sort((a, b) => Number(a[0]) - Number(b[0]))
-      .findIndex((item) => promptIdOf(item) === promptId);
-
-  if (pendingIndex >= 0) {
-    return { state: "queued", queuePosition: pendingIndex, outputs: [] };
-  }
-
   // Not in history and not in the queue. Usually a race right after
   // submitting; the client keeps polling for a short grace period.
   return { state: "unknown", queuePosition: null, outputs: [] };
@@ -275,16 +311,16 @@ export async function GET(request: Request) {
     }
 
     // One queue read serves every id in the request.
-    const queue = await getQueue();
+    const snapshot = await takeSnapshot();
 
     if (single) {
-      return Response.json(await statusFor(single, queue));
+      return Response.json(await statusFor(single, snapshot));
     }
 
     // One lookup failing is that id's alone. It is named in `unanswered`, not
     // called unknown: "could not ask" and "no record of it" are different
     // answers, and a caller may send a run again on the second.
-    const answers = await Promise.allSettled(ids.map((id) => statusFor(id, queue)));
+    const answers = await settleSome(ids, (id) => statusFor(id, snapshot));
     const statuses: Record<string, StatusPayload> = {};
     const unanswered: string[] = [];
     let cause: unknown;
@@ -303,6 +339,29 @@ export async function GET(request: Request) {
   } catch (error) {
     return errorResponse(error);
   }
+}
+
+/**
+ * `Promise.allSettled`, {@link LOOKUPS_AT_ONCE} at a time. It starts somewhere
+ * else in the list each time, so that when ComfyUI is too slow for all of them
+ * it is not always the same ones that go without.
+ */
+async function settleSome<T, R>(
+  items: readonly T[],
+  work: (item: T) => Promise<R>,
+): Promise<PromiseSettledResult<R>[]> {
+  const results = new Array<PromiseSettledResult<R>>(items.length);
+  const offset = Math.floor(Math.random() * items.length);
+  let taken = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(LOOKUPS_AT_ONCE, items.length) }, async () => {
+      while (taken < items.length) {
+        const index = (offset + taken++) % items.length;
+        [results[index]] = await Promise.allSettled([work(items[index])]);
+      }
+    }),
+  );
+  return results;
 }
 
 /** Node classes that write a file: every core Save*, and VHS's combine unless it is told not to. */

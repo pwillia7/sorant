@@ -152,4 +152,100 @@ describe("GET /api/status", () => {
     assert.deepEqual(body.unanswered, ["bad"]);
     assert.equal((await ask("promptIds=bad")).status, 502);
   });
+
+  const history = () => comfy.calls.filter((call) => call.startsWith("GET /history")).length;
+
+  test("runs in the queue cost one request between them, and keep their order", async () => {
+    comfy.running = [item("r", 0, saveGraph)];
+    comfy.pending = [item("c", 30), item("a", 10), item("b", 20)];
+    const { body } = await ask("promptIds=b,r,c,a");
+    assert.deepEqual(comfy.calls, ["GET /queue"]);
+    assert.equal(body.statuses.r.state, "running");
+    assert.deepEqual(["a", "b", "c"].map((id) => body.statuses[id].queuePosition), [0, 1, 2]);
+  });
+
+  test("a run that ended just after the queue was read is running now and done on the next poll", async () => {
+    const finished = entry({ graph: saveGraph, outputs: { save: { images: [file("a.mp4")] } } });
+    comfy.running = [item("a", 0, saveGraph)];
+    comfy.intercept = (call) => {
+      if (call !== "GET /queue" || !comfy.running.length) return undefined;
+      const seen = Response.json({ queue_running: comfy.running, queue_pending: [] });
+      comfy.running = [];
+      comfy.history.a = finished;
+      return seen;
+    };
+    assert.equal((await statusOf("a")).state, "running");
+    assert.equal((await statusOf("a")).state, "done");
+  });
+
+  test("a run missing from the queue is looked up after it, never before", async () => {
+    comfy.history.a = entry({ graph: saveGraph, outputs: { save: { images: [file("a.mp4")] } } });
+    assert.equal((await statusOf("a")).state, "done");
+    assert.deepEqual(comfy.calls, ["GET /queue", "GET /history/a"]);
+  });
+
+  const slice = () => entry({ graph: batchGraph, outputs: { b: { unfinished_batch: [true] } } });
+
+  test("a batched run between passes does not read the recent history", async () => {
+    comfy.history.first = slice();
+    comfy.running = [item("second", 0, batchGraph)];
+    assert.equal((await statusOf("first")).state, "running");
+    assert.deepEqual(comfy.calls, ["GET /queue", "GET /history/first"]);
+  });
+
+  test("batched runs that need the recent history share one read of it, and only within a request", async () => {
+    const graph = (n: number) => ({ ...batchGraph, b: { class_type: "VHS_VideoCombine", inputs: { filename_prefix: `video/upscale_${n}` } } });
+    for (const n of [1, 2, 3]) {
+      comfy.history[`run-${n}`] = entry({ graph: graph(n), outputs: { b: { unfinished_batch: [true] } } });
+      comfy.history[`last-${n}`] = entry({ graph: graph(n), outputs: { b: { gifs: [file(`up-${n}.mp4`)] } } });
+    }
+    const { body } = await ask("promptIds=run-1,run-2,run-3");
+    assert.deepEqual([1, 2, 3].map((n) => body.statuses[`run-${n}`].outputs[0].filename), ["up-1.mp4", "up-2.mp4", "up-3.mp4"]);
+    assert.equal(comfy.calls.filter((call) => call === "GET /history").length, 1);
+
+    // The same ids on another machine, or a moment later, are asked about anew.
+    comfy = new FakeComfy().install();
+    assert.equal((await ask("promptIds=run-1")).body.statuses["run-1"].state, "unknown");
+  });
+
+  test("a failed read of the recent history costs only the runs that needed it", async () => {
+    comfy.history.first = slice();
+    comfy.history.plain = entry({ graph: saveGraph, outputs: { save: { images: [file("p.mp4")] } } });
+    comfy.running = [item("live")];
+    comfy.intercept = (call) => (call === "GET /history" ? new Response("", { status: 500 }) : undefined);
+    const { body } = await ask("promptIds=first,plain,live");
+    assert.deepEqual(body.unanswered, ["first"]);
+    assert.equal(body.statuses.plain.state, "done");
+    assert.equal(body.statuses.live.state, "running");
+  });
+
+  test("lookups are bounded, and every id is still answered", async () => {
+    let open = 0;
+    let most = 0;
+    comfy.intercept = async (call) => {
+      if (!call.startsWith("GET /history/")) return undefined as never;
+      most = Math.max(most, (open += 1));
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      open -= 1;
+      return Response.json({});
+    };
+    const ids = Array.from({ length: 25 }, (_, i) => `id-${i}`);
+    const { body } = await ask(`promptIds=${ids.join(",")}`);
+    assert.deepEqual(Object.keys(body.statuses).sort(), [...ids].sort());
+    assert.equal(history(), 25);
+    assert.ok(most <= 8, `${most} at once`);
+  });
+
+  test("when ComfyUI is too slow for them all, the rest are unanswered and not unknown", async (context) => {
+    context.mock.timers.enable({ apis: ["Date"], now: 0 });
+    comfy.intercept = (call) => {
+      if (call.startsWith("GET /history/")) context.mock.timers.setTime(Date.now() + 4000);
+      return undefined;
+    };
+    const ids = Array.from({ length: 25 }, (_, i) => `id-${i}`);
+    const { status, body } = await ask(`promptIds=${ids.join(",")}`);
+    assert.equal(status, 200);
+    assert.ok(body.unanswered.length > 0);
+    assert.deepEqual([...Object.keys(body.statuses), ...body.unanswered].sort(), [...ids].sort());
+  });
 });

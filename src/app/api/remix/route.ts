@@ -1,6 +1,7 @@
 import { storedClipName } from "@/lib/audio-track";
 import { unauthorized } from "@/lib/auth";
 import {
+  ComfyError,
   getHistoryEntry,
   inputFileRef,
   uploadInputFile,
@@ -8,9 +9,11 @@ import {
 } from "@/lib/comfy";
 import { errorResponse } from "@/lib/errors";
 import { isUnsafePath, ParamError } from "@/lib/params";
+import { FileTooLargeError, IncompleteFileError, readBlob } from "@/lib/read-blob";
 import {
   TAIL_SAVE_AUDIO,
   TAIL_SAVE_VIDEO,
+  tailBaseFor,
   tailFileFor,
   type TailPart,
 } from "@/lib/workflows/latent-tail";
@@ -70,7 +73,15 @@ export async function POST(request: Request) {
        * tail as well. See latent-tail.ts.
        */
       tailOf?: string;
+      /** Only the tail is wanted: the destination never reads the clip. */
+      tailOnly?: boolean;
     };
+    const tailOf = body.tailOf?.trim();
+
+    if (body.tailOnly) {
+      if (!tailOf || !RUN_ID.test(tailOf)) throw new ParamError("tailOf must be a run's id.", "tailOf");
+      return Response.json({ tail: await copyTail(tailOf, tailBaseFor(tailOf)) });
+    }
 
     const filename = body.filename?.trim();
     const subfolder = body.subfolder?.trim() ?? "";
@@ -117,16 +128,16 @@ export async function POST(request: Request) {
       );
     }
 
-    const blob = await upstream.blob();
+    const blob = await download(upstream).catch((cause: unknown) => {
+      if (!(cause instanceof FileTooLargeError)) throw cause;
+      throw new ParamError(
+        `That file is over ${MAX_BYTES / 1024 / 1024} MB, which is too large to reuse as a reference.`,
+        "filename",
+      );
+    });
     if (blob.size === 0) {
       throw new ParamError(
         "That file is no longer on the ComfyUI server.",
-        "filename",
-      );
-    }
-    if (blob.size > MAX_BYTES) {
-      throw new ParamError(
-        `That file is ${(blob.size / 1024 / 1024).toFixed(0)} MB, which is too large to reuse as a reference.`,
         "filename",
       );
     }
@@ -143,57 +154,68 @@ export async function POST(request: Request) {
       { overwrite: true },
     );
     const ref = inputFileRef(uploaded);
-    const tailOf = body.tailOf?.trim();
 
     return Response.json({
       ref,
       name: uploaded.name,
       subfolder: uploaded.subfolder,
       type: uploaded.type,
-      tail: tailOf ? await copyTail(tailOf, ref) : null,
+      // The clip is across, and Extend can start from its last frame without
+      // this, so a tail that will not copy is one it does not have.
+      tail: tailOf ? await copyTail(tailOf, ref).catch(() => null) : null,
     });
   } catch (error) {
     return errorResponse(error);
   }
 }
 
+/** A file off the ComfyUI machine, up to `MAX_BYTES` of it. */
+async function download(upstream: Response): Promise<Blob> {
+  try {
+    return await readBlob(upstream.body, upstream.headers, { maxBytes: MAX_BYTES });
+  } catch (cause) {
+    throw cause instanceof IncompleteFileError ? new ComfyError(cause.message, 502) : cause;
+  }
+}
+
+/** ComfyUI's prompt ids. It becomes part of a filename, so nothing else will do. */
+const RUN_ID = /^[\w-]{1,64}$/;
+
 /**
- * Copies a run's latent tail into the input directory, named after the clip it
- * belongs to, and answers with that clip's reference — or null when there is
- * no tail to copy.
+ * Copies a run's latent tail into the input directory under `base`, and answers
+ * with `base` — or null when there is no tail to copy.
  *
  * Null is an ordinary answer, not a failure: a run from before tails were
  * saved, one whose history ComfyUI has since forgotten (it keeps history in
- * memory, so a restart clears it), a graph that saves none. The clip still
- * goes across, and Extend falls back to starting from its last frame.
+ * memory, so a restart clears it), a graph that saves none, files cleared off
+ * the disk. What follows then starts without one.
+ *
+ * Being unable to ask, or to copy, throws. The two halves are one thing: it is
+ * `base` only when both are across. Copying again writes the same files.
  */
-async function copyTail(promptId: string, clipRef: string): Promise<string | null> {
-  try {
-    const entry = await getHistoryEntry(promptId);
-    const parts: Array<[TailPart, string]> = [
-      ["video", TAIL_SAVE_VIDEO],
-      ["audio", TAIL_SAVE_AUDIO],
-    ];
-    const files = parts.map(([part, node]) => {
-      const saved = entry?.outputs?.[node]?.latents?.[0];
-      return saved ? ([part, saved] as const) : null;
-    });
-    if (files.some((file) => file === null)) return null;
+async function copyTail(promptId: string, base: string): Promise<string | null> {
+  const entry = await getHistoryEntry(promptId);
+  const parts: Array<[TailPart, string]> = [
+    ["video", TAIL_SAVE_VIDEO],
+    ["audio", TAIL_SAVE_AUDIO],
+  ];
+  const files = parts.map(([part, node]) => ({ part, saved: entry?.outputs?.[node]?.latents?.[0] }));
+  if (!files.every((file) => file.saved)) return null;
 
-    for (const file of files) {
-      const [part, saved] = file!;
-      const upstream = await viewFile(saved);
-      const blob = await upstream.blob();
-      if (!upstream.ok || blob.size === 0) return null;
-      // Named after the clip, which is how Extend tells whose tail it is —
-      // see tailFileFor. An upload lands at the input root, so the clip's
-      // reference is a bare name and so is this.
-      await uploadInputFile(blob, tailFileFor(clipRef, part), {
-        overwrite: true,
-      });
-    }
-    return clipRef;
-  } catch {
-    return null;
+  for (const { part, saved } of files) {
+    const upstream = await viewFile(saved!).catch((cause: unknown) => {
+      if (cause instanceof ComfyError && cause.status === 404) return null;
+      throw cause;
+    });
+    if (!upstream) return null;
+    const blob = await download(upstream);
+    if (blob.size === 0) return null;
+    // An upload lands at the input root, so `base` is a bare name and so is
+    // this. One that ComfyUI files anywhere else is not where the next graph
+    // will look, which is no tail at all.
+    const name = tailFileFor(base, part);
+    const uploaded = await uploadInputFile(blob, name, { overwrite: true });
+    if (inputFileRef(uploaded) !== name) return null;
   }
+  return base;
 }

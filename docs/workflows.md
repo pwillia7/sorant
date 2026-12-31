@@ -160,6 +160,16 @@ bytes would otherwise cross the user's connection twice for no reason. Extend
 uses the same route: the two differ in what they do with a clip, not in how it
 reaches ComfyUI's input directory.
 
+**A long remix in continuous parts hands on the latent tail alone.** Each part
+loads its own stretch of the source clip and never reads the take before it, so
+the page asks for `tailOnly` and the take stays where it is: about 2 MB a part
+rather than the whole video twice over. The two files are named after the run
+that made them (`tail_<prompt id>`), not its clip, because ComfyUI reuses clip
+names once its output folder is cleared. A run with no tail — ComfyUI restarted
+and forgot it — answers null, and the next part runs without the held frames. A
+tail that is there but could not be copied is an error, which pauses the chain
+for Resume rather than leaving a visible join.
+
 ## Character swap
 
 `minimax-h3-swap` replaces one person in a clip with the character in a

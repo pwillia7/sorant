@@ -16,7 +16,6 @@
  */
 
 import {
-  getHistoryEntries,
   queueItems,
   type ComfyGraph,
   type ComfyHistoryEntry,
@@ -32,7 +31,7 @@ const MANAGER = "VHS_BatchManager";
  * history; this only has to cover one run's worth of them plus anything that
  * finished while the client was not polling.
  */
-const HISTORY_WINDOW = 64;
+export const HISTORY_WINDOW = 64;
 
 /** The prefix that names one batched run, or null for an ordinary graph. */
 export function runKey(graph: unknown): string | null {
@@ -70,23 +69,26 @@ export function livePasses(queue: ComfyQueue, key: string): unknown[][] {
  * - Otherwise the run's last recorded pass decides: a file means done, an
  *   error is the run's error. A pass that was cut off and left nothing queued
  *   behind it is a run that stopped — interrupted, or ComfyUI restarted.
+ *
+ * `recent` reads the last {@link HISTORY_WINDOW} entries, and is only called
+ * once nothing of the run is live: 64 whole graphs is a couple of megabytes. It
+ * has to be read after `queue` was, or a pass that ended in between is in
+ * neither.
  */
 export async function followRun(
   key: string,
   queue: ComfyQueue,
+  recent: () => Promise<Record<string, ComfyHistoryEntry>>,
 ): Promise<
-  | { state: "running"; passes: number }
+  | { state: "running" }
   | { state: "finished"; entry: ComfyHistoryEntry }
   | { state: "stopped"; passes: number }
 > {
-  const history = await getHistoryEntries(HISTORY_WINDOW);
-  const recorded = Object.values(history).filter(
+  if (livePasses(queue, key).length > 0) return { state: "running" };
+
+  const recorded = Object.values(await recent()).filter(
     (entry) => runKey(graphOf(entry.prompt)) === key,
   );
-
-  if (livePasses(queue, key).length > 0) {
-    return { state: "running", passes: recorded.length + 1 };
-  }
 
   const last = recorded.find(
     (entry) => !isUnfinishedBatch(entry) || entry.status?.status_str === "error",

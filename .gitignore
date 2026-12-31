@@ -16,3 +16,6 @@ next-env.d.ts
 # Browser-automation scratch: console logs and page snapshots from
 # Playwright MCP runs. Debugging output, not part of the app.
 .playwright-mcp/
+
+# pnpm bench:traffic --json
+/bench-results/

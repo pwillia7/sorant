@@ -216,9 +216,11 @@ export async function freeMemory(): Promise<void> {
 
 export async function getHistoryEntry(
   promptId: string,
+  timeoutMs?: number,
 ): Promise<ComfyHistoryEntry | undefined> {
   const history = await comfyJson<Record<string, ComfyHistoryEntry>>(
     `/history/${encodeURIComponent(promptId)}`,
+    { timeoutMs },
   );
   return history[promptId];
 }
@@ -226,9 +228,11 @@ export async function getHistoryEntry(
 /** The most recent `count` history entries, keyed by prompt id. */
 export async function getHistoryEntries(
   count: number,
+  timeoutMs?: number,
 ): Promise<Record<string, ComfyHistoryEntry>> {
   return comfyJson<Record<string, ComfyHistoryEntry>>(
     `/history?max_items=${count}`,
+    { timeoutMs },
   );
 }
 

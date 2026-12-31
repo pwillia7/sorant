@@ -31,8 +31,12 @@ export class FakeComfy {
   calls: string[] = [];
   /** Prompt ids an interrupt landed on. */
   interrupted: string[] = [];
+  /** Its disk: "output/latents/x.latent" to what is in it. */
+  files = new Map<string, Blob>();
+  /** Every graph queued, by prompt id. */
+  prompts = new Map<string, Record<string, { class_type: string; inputs: Record<string, unknown> }>>();
   /** Answer a call instead of the behaviour below; undefined falls through. */
-  intercept?: (call: string, body: unknown) => Response | Promise<Response> | undefined;
+  intercept?: (call: string, body: unknown, url: URL) => Response | Promise<Response> | undefined;
 
   install(): this {
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -40,7 +44,8 @@ export class FakeComfy {
       const call = `${init?.method ?? "GET"} ${url.pathname}`;
       this.calls.push(call);
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-      return (await this.intercept?.(call, body)) ?? this.answer(call, url, body);
+      const form = init?.body instanceof FormData ? init.body : undefined;
+      return (await this.intercept?.(call, form ?? body, url)) ?? this.answer(call, url, body, form);
     }) as typeof fetch;
     return this;
   }
@@ -53,7 +58,7 @@ export class FakeComfy {
     this.history[promptId] = entry({ graph: was?.[2], ended: "interrupted" });
   }
 
-  private answer(call: string, url: URL, body: Record<string, unknown> | undefined): Response {
+  private answer(call: string, url: URL, body: Record<string, unknown> | undefined, form?: FormData): Response {
     if (call === "GET /queue") {
       return json({ queue_running: this.running, queue_pending: this.pending });
     }
@@ -76,6 +81,26 @@ export class FakeComfy {
         if (!targeted || entry[1] === body?.prompt_id) this.interrupt(entry[1]);
       }
       return new Response(null, { status: 200 });
+    }
+    if (call === "GET /view" || call === "HEAD /view") {
+      const [type, subfolder, filename] = ["type", "subfolder", "filename"].map((key) => url.searchParams.get(key));
+      const file = this.files.get([type, subfolder, filename].filter(Boolean).join("/"));
+      return file
+        ? new Response(file, { headers: { "Content-Type": file.type || "application/octet-stream", "Content-Length": String(file.size) } })
+        : new Response("", { status: 404 });
+    }
+    if (call === "POST /upload/image") {
+      const file = form!.get("image") as File;
+      this.files.set(`input/${file.name}`, file);
+      return json({ name: file.name, subfolder: "", type: "input" });
+    }
+    if (call.startsWith("GET /object_info/")) return json({});
+    if (call === "POST /free") return new Response(null, { status: 200 });
+    if (call === "POST /prompt") {
+      const id = String(body?.prompt_id);
+      this.prompts.set(id, body?.prompt as never);
+      this.running.push(item(id, this.prompts.size, body?.prompt));
+      return json({ prompt_id: id, number: this.prompts.size, node_errors: {} });
     }
     const cancel = /^POST \/api\/jobs\/([^/]+)\/cancel$/.exec(call);
     if (cancel) {

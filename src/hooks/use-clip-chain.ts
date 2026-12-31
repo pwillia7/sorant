@@ -217,23 +217,25 @@ export function useClipChain({
   );
 
   /**
-   * The take a continuous window carries on from, copied into ComfyUI's input
-   * folder with its latent tail beside it. Empty when ComfyUI no longer has
-   * the tail (a restart forgets run history): the window then runs without
-   * the held frames, an ordinary part.
+   * The latent tail of the take a continuous window carries on from, copied
+   * into ComfyUI's input folder. The tail and not the take: the window reads
+   * its own stretch of the source clip. Empty when ComfyUI no longer has it (a
+   * restart forgets run history): the window then runs without the held
+   * frames, an ordinary part.
    */
   const tailOf = useCallback(async (job: Job): Promise<string> => {
     const saved = job.outputs.find(
       (file) => (file.type || "output") === "output" && /\.(mp4|webm|mov|mkv)$/i.test(file.filename),
     );
     if (!saved) return "";
-    const { tail } = await api<{ ref: string; tail?: string | null }>("/api/remix", {
+    const { tail } = await api<{ tail?: string | null }>("/api/remix", {
       method: "POST",
       body: JSON.stringify({
         filename: saved.filename,
         subfolder: saved.subfolder,
         type: saved.type || "output",
         tailOf: job.promptId,
+        tailOnly: true,
       }),
     });
     return tail ?? "";
