@@ -9,11 +9,11 @@ delete process.env.APP_ACCESS_TOKEN;
 
 type Item = [number, string, unknown, unknown, unknown];
 
-export const item = (promptId: string, number = 0, graph: unknown = {}): Item => [
+export const item = (promptId: string, number = 0, graph: unknown = {}, extra: unknown = {}): Item => [
   number,
   promptId,
   graph,
-  {},
+  extra,
   [],
 ];
 

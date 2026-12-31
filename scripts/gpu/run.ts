@@ -12,6 +12,8 @@ import {
   cancelPrompt, collectOutputs, ComfyError, enumValuesFor, getHistoryEntry, getQueue, outputKind, probeNodeSchema, queueItems, queuePrompt, systemStats, viewFile,
   type ComfyGraph, type ComfyHistoryEntry,
 } from "../../src/lib/comfy";
+import { ACCESS_TOKEN_HEADER } from "../../src/lib/auth";
+import { appAccessToken } from "../../src/lib/env";
 import { mp4Seconds } from "../../src/lib/mp4";
 import { graphFor, type Case, type Made, type Step } from "./cases";
 import { objections, type Probe } from "./probe";
@@ -68,8 +70,10 @@ export interface Limits {
   jobMinutes: number;
   pollMs: number;
   sampleMs: number;
+  /** How long a cancelled run has to leave the queue, and an unanswered submission to turn up in it. */
+  settleMs: number;
 }
-export const LIMITS: Limits = { maxJobs: 20, totalMinutes: 60, jobMinutes: 12, pollMs: 2000, sampleMs: 8000 };
+export const LIMITS: Limits = { maxJobs: 20, totalMinutes: 60, jobMinutes: 12, pollMs: 2000, sampleMs: 8000, settleMs: 60_000 };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -123,6 +127,35 @@ const said = (entry: ComfyHistoryEntry, name: string) => messagesOf(entry).find(
 
 class Stop extends Error {}
 
+/**
+ * Take a run of ours out of ComfyUI after something went wrong, and say what
+ * is not certain about that. Nothing is cancelled that is not known to be
+ * ours: by the id ComfyUI gave it, or by the client id it was sent with.
+ */
+async function letGo(run: { id?: string; asked: string; clientId: string }, settleMs: number): Promise<string> {
+  const until = Date.now() + settleMs;
+  const queued = async () => queueItems(await getQueue());
+  let id = run.id;
+  while (!id) {
+    const mine = (await queued().catch(() => [])).find((one) => one[1] === run.asked || (one[3] as { client_id?: unknown } | null)?.client_id === run.clientId);
+    if (mine) id = String(mine[1]);
+    else if (await getHistoryEntry(run.asked).catch(() => null)) return "";
+    else if (Date.now() > until) return " It is not certain whether ComfyUI queued it, so nothing was cancelled. Look at its queue.";
+    else await sleep(Math.min(1000, settleMs / 4));
+  }
+  try {
+    await cancelPrompt(id);
+  } catch (error) {
+    return ` It could not be cancelled and may still be running: ${message(error)}`;
+  }
+  // Being told it was cancelled is not its having stopped.
+  for (let there: boolean | null = null; ; await sleep(Math.min(1000, settleMs / 4))) {
+    there = await queued().then((items) => items.some((one) => one[1] === id), () => null);
+    if (there === false) return "";
+    if (Date.now() > until) return there ? " It was asked to stop and is still in ComfyUI's queue." : " It was asked to stop, and ComfyUI has not said whether it did. It may still be running.";
+  }
+}
+
 export interface Plan {
   cases: Case[];
   repeats: number;
@@ -143,8 +176,10 @@ export async function runCases(plan: Plan, onEach: (sofar: Measured[], stopped?:
   let stopped: string | undefined;
 
   const copy = async (promptId: string, ref: { filename: string; subfolder?: string; type?: string }, tailOnly: boolean) => {
+    // The app's own route, in this process: it asks for the password all the same.
+    const password = appAccessToken();
     const response = await handOver(new Request("http://benchmark.local/api/remix", {
-      method: "POST", body: JSON.stringify({ filename: ref.filename, subfolder: ref.subfolder ?? "", type: ref.type ?? "output", ...(tailOnly ? { tailOf: promptId, tailOnly } : {}) }),
+      method: "POST", headers: password ? { [ACCESS_TOKEN_HEADER]: password } : {}, body: JSON.stringify({ filename: ref.filename, subfolder: ref.subfolder ?? "", type: ref.type ?? "output", ...(tailOnly ? { tailOf: promptId, tailOnly } : {}) }),
     }));
     const body = (await response.json()) as { ref?: string; tail?: string | null; error?: string };
     if (!response.ok) throw new Error(body.error ?? `The copy was refused (${response.status}).`);
@@ -161,9 +196,9 @@ export async function runCases(plan: Plan, onEach: (sofar: Measured[], stopped?:
     result.start = held < COLD_MB ? "cold" : previous === step.workflow ? "warm" : "switched";
     previous = step.workflow;
 
-    const promptId = crypto.randomUUID();
-    result.promptId = promptId;
-    own.add(promptId);
+    const asked = crypto.randomUUID();
+    const clientId = crypto.randomUUID();
+    let id: string | undefined;
     jobs += 1;
     const submittedAt = Date.now();
     const giveUpAt = Math.min(endBy, submittedAt + limits.jobMinutes * 60_000);
@@ -201,7 +236,11 @@ export async function runCases(plan: Plan, onEach: (sofar: Measured[], stopped?:
     })();
 
     try {
-      await queuePrompt(graph, crypto.randomUUID(), { promptId });
+      // Older versions queue it under an id of their own.
+      const { prompt_id: promptId } = await queuePrompt(graph, clientId, { promptId: asked });
+      if (!promptId) throw new Error("ComfyUI did not say what it queued the run as.");
+      result.promptId = id = promptId;
+      own.add(promptId);
       for (let lost = 0; ; ) {
         await sleep(limits.pollMs);
         if (signal?.aborted) throw new Stop("Stopped by hand.");
@@ -229,11 +268,8 @@ export async function runCases(plan: Plan, onEach: (sofar: Measured[], stopped?:
         result.outcome = "failed";
         throw new Error(`ComfyUI would not take it: ${error.message}`);
       }
-      // Ours and only ours, whatever went wrong, a lost answer to the queueing included.
-      const cancelled = await cancelPrompt(promptId).catch(() => null);
-      const note = cancelled === null ? " It could not be cancelled and may still be running." : "";
-      result.outcome = error instanceof Stop ? "stopped" : "failed";
-      throw new Stop(message(error) + note);
+      result.outcome = "stopped";
+      throw new Stop(message(error) + (await letGo({ id, asked, clientId }, limits.settleMs)));
     } finally {
       ended = true;
       await watching;

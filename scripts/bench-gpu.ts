@@ -22,7 +22,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { version } from "../package.json";
 import { CASES } from "./gpu/cases";
-import { probeMachine } from "./gpu/probe";
+import { systemStats } from "../src/lib/comfy";
+import { comfyProgram, probeMachine, type ComfyProgram } from "./gpu/probe";
 import { gpuPage } from "./gpu/report";
 import { describeMachine, LIMITS, preflight, runCases } from "./gpu/run";
 import { graphHashes, type Session } from "./gpu/session";
@@ -61,7 +62,12 @@ async function main() {
   if (!ssh && process.platform !== "win32") fail("Run this on the ComfyUI machine (Windows), or name it with --ssh <alias>.");
   loadEnvFiles();
   if (!process.env.COMFY_URL) fail("COMFY_URL is not set.");
-  const probe = () => probeMachine({ ssh, plexToken: process.env.PLEX_TOKEN });
+  // Asked until it says, and then kept: it is slow to answer while it renders.
+  let comfy: ComfyProgram | null = null;
+  const probe = async () => {
+    comfy ??= comfyProgram(await systemStats().catch(() => null));
+    return probeMachine({ ssh, plexToken: process.env.PLEX_TOKEN, comfy });
+  };
   const { probe: seen, refused } = await preflight(probe);
   if (seen?.gpu) console.log(`\n${seen.gpu.name}: ${seen.gpu.usedMb} of ${seen.gpu.totalMb} MB used, ${seen.gpu.percent}% busy.${seen.qwen ? " Qwen is running; if it wakes, the benchmark stops." : ""}`);
   if (refused.length > 0) {

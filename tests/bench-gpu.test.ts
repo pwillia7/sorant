@@ -5,7 +5,7 @@ import { after, before, beforeEach, describe, test } from "node:test";
 import { entry } from "./support/comfy";
 import { ComfyServer } from "./support/comfy-server";
 import { CASES } from "../scripts/gpu/cases";
-import { objections, probeMachine, readProbe, type Probe } from "../scripts/gpu/probe";
+import { comfyProgram, objections, probeMachine, probeScript, readProbe, type Probe } from "../scripts/gpu/probe";
 import { gpuPage, gpuSection } from "../scripts/gpu/report";
 import { describeMachine, flagsOf, LIMITS, preflight, runCases, type Limits, type Measured } from "../scripts/gpu/run";
 import { compare, differences, graphHashes, type Session } from "../scripts/gpu/session";
@@ -44,7 +44,7 @@ after(() => comfy.close());
 let ending: (nth: number, id: string) => "good" | "hold" | string = () => "good";
 let lengths = (nth: number) => [124 / 24, 124 / 24, 56 / 24, 124 / 24 - 56 / 24, 124 / 24][(nth - 1) % 5];
 let sound = true;
-const FAST: Limits = { ...LIMITS, pollMs: 1, sampleMs: 1, totalMinutes: 1, jobMinutes: 1 };
+const FAST: Limits = { ...LIMITS, pollMs: 1, sampleMs: 1, totalMinutes: 1, jobMinutes: 1, settleMs: 40 };
 beforeEach(() => {
   comfy.reset();
   ending = () => "good";
@@ -111,6 +111,42 @@ describe("whether it may run", () => {
     assert.deepEqual(readProbe(`noise ${JSON.stringify(quiet())}\n`), quiet());
     assert.throws(() => probeMachine({ plexToken: "x'; Stop-Process" }), /PLEX_TOKEN/);
     assert.throws(() => probeMachine({ ssh: "-oProxyCommand=x" }), /--ssh/);
+  });
+});
+
+describe("which program is ComfyUI", () => {
+  test("the one on the port ComfyUI says it uses, started by the script it says", () => {
+    const stats = (...argv: string[]) => ({ system: { argv } });
+    assert.deepEqual(comfyProgram(stats("ComfyUI\\main.py", "--port", "8190")), { port: 8190, script: "ComfyUI\\main.py" });
+    assert.deepEqual(comfyProgram(stats("main.py", "--port=8191")), { port: 8191, script: "main.py" });
+    assert.deepEqual(comfyProgram(stats("main.py", "--listen")), { port: 8188, script: "main.py" });
+    for (const unknown of [null, {}, stats(), stats("main.py", "--port", "x"), stats("it's\\main.py"), stats("a\nb")]) assert.equal(comfyProgram(unknown), null);
+    const script = probeScript("", { port: 8190, script: "ComfyUI\\main.py" });
+    assert.match(script, /Get-NetTCPConnection -State Listen -LocalPort 8190/);
+    assert.match(script, /CommandLine\.Contains\('ComfyUI\\main\.py'\)/);
+    // Not known is nobody, so nothing on the card is taken for ComfyUI's.
+    assert.doesNotMatch(probeScript("", null), /Win32_Process/);
+  });
+
+  test("another Python program on the card is in the way, main.py or not", () => {
+    assert.match(objections(quiet(using("python", 9000, 0))).join(), /python is using the GPU/);
+    assert.match(objections(quiet(using("python", 300, 80))).join(), /python is using the GPU/);
+  });
+
+  test("a card only partly accounted for is not a quiet one", () => {
+    assert.match(objections(quiet({ programs: null })).join(), /did not say/);
+    const probe = quiet();
+    probe.gpu!.usedMb = 14_000;
+    assert.match(objections(probe).join(), /no program Windows names/);
+    const { gpu, ...rest } = quiet();
+    for (const bad of [{ ...gpu, usedMb: null }, { ...gpu, percent: "[N/A]" }]) assert.equal(readProbe(JSON.stringify({ ...rest, gpu: bad }))?.gpu, null);
+    assert.equal(readProbe(JSON.stringify({ ...quiet(), programs: [{ pid: 9, name: "x", mb: null, percent: 1 }] }))?.programs, null);
+    // Memory without use, or use without memory, is half an answer.
+    assert.match(probeScript("", null), /if \(\$sawMemory -and \$sawUse\)/);
+  });
+
+  test("the desktop, idle, is not in the way however much it holds", () => {
+    for (const name of ["dwm", "explorer", "csrss"]) assert.deepEqual(objections(quiet({ gpu: { ...quiet().gpu!, usedMb: 4400 }, ...using(name, 2900, 1) })), []);
   });
 });
 
@@ -235,6 +271,83 @@ describe("a session", () => {
     }, 30);
     assert.match((await run({ signal: stop.signal })).stopped!, /may still be running/);
   });
+
+  test("with the app behind a password it still hands clips on, and the password goes nowhere", async () => {
+    process.env.APP_ACCESS_TOKEN = "a-password-of-theirs";
+    const seen: string[] = [];
+    const pass = comfy.intercept!;
+    comfy.intercept = (call, body, url) => {
+      seen.push(call, String(url), JSON.stringify(body) ?? "");
+      return pass(call, body, url);
+    };
+    const lines: string[] = [];
+    const real = { log: console.log, error: console.error };
+    console.log = console.error = (...said: unknown[]) => void lines.push(said.join(" "));
+    try {
+      const { results, stopped } = await run();
+      assert.equal(stopped, undefined);
+      assert.ok(results.every((one) => one.outcome === "passed"), JSON.stringify(results.map((one) => one.why)));
+      assert.doesNotMatch(JSON.stringify([results, seen, lines]), /a-password-of-theirs/);
+    } finally {
+      Object.assign(console, real);
+      delete process.env.APP_ACCESS_TOKEN;
+    }
+  });
+
+  test("a ComfyUI that queues under ids of its own: those are followed, and those cancelled", async () => {
+    comfy.ownIds = true;
+    const { results, stopped } = await run();
+    assert.equal(stopped, undefined);
+    assert.deepEqual(results.map((one) => one.promptId), comfy.submitted);
+    ending = () => "hold";
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 40);
+    assert.equal((await run({ signal: stop.signal })).stopped, "Stopped by hand.");
+    assert.deepEqual(comfy.interrupted, [comfy.submitted.at(-1)]);
+    assert.deepEqual([comfy.running, comfy.pending], [[], []]);
+  });
+
+  for (const ownIds of [false, true]) {
+    test(`the answer to a submission is lost${ownIds ? ", and its id with it" : ""}: ours is found and cancelled, theirs is not`, async () => {
+      ending = () => "hold";
+      comfy.ownIds = ownIds;
+      comfy.losesAnswer = true;
+      const pass = comfy.intercept!;
+      comfy.intercept = (call, ...rest) => {
+        if (call === "POST /prompt") setImmediate(() => comfy.pending.push([99, "theirs", {}, { client_id: "someone" }, []]));
+        return pass(call, ...rest);
+      };
+      const { results, stopped } = await run();
+      assert.ok(stopped);
+      assert.equal(results[0].outcome, "stopped");
+      assert.deepEqual(comfy.interrupted, comfy.submitted);
+      assert.deepEqual(comfy.running.map((one) => one[1]), ["theirs"]);
+      assert.doesNotMatch(stopped, /may still be/);
+    });
+  }
+
+  test("a submission nobody can account for is said to be so, and nothing is cancelled", async () => {
+    comfy.fail(/^POST \/prompt$/, "drop");
+    const { stopped } = await run();
+    assert.match(stopped!, /not certain whether ComfyUI queued it/);
+    assert.deepEqual(changes(), ["POST /prompt"]);
+  });
+
+  for (const [name, set, says] of [
+    ["refuses", () => { comfy.refuseCancel = true; }, /still in ComfyUI's queue/],
+    ["is too old to stop one run", () => { comfy.jobsApi = false; comfy.version = "0.3.40"; }, /could not be cancelled.*may still be running/],
+  ] as const) {
+    test(`a cancel ComfyUI ${name} is not called done`, async () => {
+      ending = () => "hold";
+      set();
+      const stop = new AbortController();
+      setTimeout(() => stop.abort(), 40);
+      const { stopped } = await run({ signal: stop.signal });
+      assert.match(stopped!, says);
+      assert.deepEqual(comfy.interrupted, []);
+      assert.equal(comfy.running.length, 1);
+    });
+  }
 
   test("the command contacts nothing without --yes or --preflight", async () => {
     comfy.calls = [];

@@ -32,6 +32,10 @@ export class ComfyServer extends FakeComfy {
   submitted: string[] = [];
   /** Whether a cancel is refused: ComfyUI answers, and the run goes on. */
   refuseCancel = false;
+  /** Whether it queues under an id of its own, as one too old to take ours does. */
+  ownIds = false;
+  /** Takes a prompt, and drops the line before saying so. */
+  losesAnswer = false;
   private faults: Array<{ match: RegExp; fault: Fault; left: number }> = [];
   private server?: Server;
   url = "";
@@ -48,7 +52,7 @@ export class ComfyServer extends FakeComfy {
   }
   /** As it was when it started. Its port stays. */
   reset() {
-    Object.assign(this, { running: [], pending: [], history: {}, calls: [], interrupted: [], submitted: [], faults: [], refuseCancel: false, token: undefined, jobsApi: true, intercept: undefined, version: "0.46.0" });
+    Object.assign(this, { running: [], pending: [], history: {}, calls: [], interrupted: [], submitted: [], faults: [], refuseCancel: false, ownIds: false, losesAnswer: false, token: undefined, jobsApi: true, intercept: undefined, version: "0.46.0" });
     this.files.clear();
     this.prompts.clear();
   }
@@ -105,10 +109,10 @@ export class ComfyServer extends FakeComfy {
   }
   protected override answer(call: string, url: URL, body: Record<string, unknown> | undefined, form?: FormData): Response {
     if (call === "POST /prompt") {
-      const id = String(body?.prompt_id ?? crypto.randomUUID());
+      const id = this.ownIds ? crypto.randomUUID() : String(body?.prompt_id ?? crypto.randomUUID());
       this.submitted.push(id);
       this.prompts.set(id, body?.prompt as Graph);
-      const queued = item(id, this.submitted.length, body?.prompt);
+      const queued = item(id, this.submitted.length, body?.prompt, { client_id: body?.client_id });
       if (body?.front) this.pending.unshift(queued);
       else this.pending.push(queued);
       this.start();
@@ -149,6 +153,7 @@ export class ComfyServer extends FakeComfy {
     } catch (error) {
       answer = Response.json({ error: String(error) }, { status: 404 });
     }
+    if (this.losesAnswer && call === "POST /prompt") return void request.socket.destroy();
     response.writeHead(answer.status, Object.fromEntries(answer.headers));
     response.end(request.method === "HEAD" ? undefined : Buffer.from(await answer.arrayBuffer()));
   }
