@@ -51,11 +51,6 @@ export function siteUrl(): URL {
   return new URL(host ? `https://${host}` : "http://localhost:3000");
 }
 
-export function generationTimeoutMs(): number {
-  const raw = Number(process.env.GENERATION_TIMEOUT_SECONDS ?? 1800);
-  return (Number.isFinite(raw) && raw > 0 ? raw : 1800) * 1000;
-}
-
 let warnedAboutTokenShape = false;
 
 /**

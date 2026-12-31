@@ -5,8 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { StatusPayload } from "@/app/api/status/route";
 import { api, ApiError } from "@/lib/client";
 import type { ParamValue } from "@/lib/workflows/types";
-import { cleanFaces, parseVoicePlan, type VoicePlan, type VoiceSegment } from "@/lib/workflows/voice";
-import { VOICE_SPEAKERS_ID } from "@/lib/workflows/voice-swap";
+import { cleanFaces, parseVoicePlan, VOICE_SPEAKERS_ID, type VoicePlan, type VoiceSegment } from "@/lib/workflows/voice";
 import { inputVideoUrl } from "./box-picker";
 import { Button, Spinner } from "./button";
 

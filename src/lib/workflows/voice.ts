@@ -29,6 +29,11 @@ import type { ParamCondition, ParamDef, ParamValue } from "./types";
  * option, which splices the same nodes into its own sound path.
  */
 
+/** The workflow that finds who speaks when. In voice-swap.ts; named here for the page. */
+export const VOICE_SPEAKERS_ID = "voice-speakers";
+/** "1" for a video's run to return its sound alone. Written by the page. */
+export const AUDIO_ONLY_PARAM = "audio_only";
+
 export const VOICE_PLAN_PARAM = "voice_plan";
 export const VOICE_REFERENCE_PARAM = "voice_reference";
 export const VOICE_ENGINE_PARAM = "voice_engine";

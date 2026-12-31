@@ -10,10 +10,10 @@ import {
   applyRecheck,
   lostTrackOf,
   type Job,
-  type JobOutput,
   type MusicVideoPart,
   type MusicVideoTag,
 } from "@/lib/jobs";
+import { loaderName, measuredSeconds, savedVideo, savedVideoWithSound, silentCopy } from "@/lib/job-outputs";
 import { analyseSong } from "@/lib/music-video/beats";
 import {
   lostScenes,
@@ -70,7 +70,9 @@ import {
   type PlannedKind,
 } from "@/lib/music-video/scenes";
 import { findVocals } from "@/lib/music-video/vocals";
-import { jobOfRun, newAttempt, unitKey, withoutClaims, type Claim } from "@/lib/project-ledger";
+import {
+  goingRuns, hasFailed, jobOfRun, newAttempt, unitKey, withoutClaims, withoutUncertain, withoutUnsent, type Claim,
+} from "@/lib/project-ledger";
 import { FPS } from "@/lib/workflows/minimax-common";
 import type { RunModes } from "@/lib/workflows/modes";
 import { SCRIPT_PARAM } from "@/lib/workflows/script-lines";
@@ -294,47 +296,6 @@ const MAX_RETRIES = 2;
 /** How long before asking again about a lost upscale nobody could answer for. */
 const RESUME_RETRY_MS = 30_000;
 
-/**
- * The video a job saved, not a preview of what it read: a run that loads clips
- * reports each loader's input too. See collectOutputs.
- */
-const savedVideo = (job: Job | undefined) =>
-  job?.phase === "done"
-    ? job.outputs.find(
-        (file) => (file.type || "output") === "output" && /\.(mp4|webm|mov|mkv)$/i.test(file.filename),
-      )
-    : undefined;
-
-/**
- * The copy of a clip a join reads. The song replaces every scene's own sound,
- * but trimming a scene to its window re-encodes the sound it has, and FFmpeg's
- * AAC encoder can abort on a soundtrack it decoded without complaint — taking
- * ComfyUI down with it, every time the join is sent (one 4K upscale of 13,
- * 2026-10-30). VHS keeps the silent file beside each "-audio" one it writes,
- * so an upscale is joined from that and has no sound to re-encode.
- */
-const SOUNDTRACKED = /^(.+_\d{5,})-audio(\.[a-z0-9]+)$/i;
-const silentCopy = (output: JobOutput): JobOutput => ({
-  ...output,
-  filename: output.filename.replace(SOUNDTRACKED, "$1$2"),
-});
-
-/** A saved file as LoadVideo and LoadAudio name one in another of ComfyUI's folders. */
-const loaderName = (output: JobOutput): string =>
-  `${output.subfolder ? `${output.subfolder}/${output.filename}` : output.filename} [${output.type || "output"}]`;
-
-/**
- * The copy of a clip with its sound, for a multi-scene video, whose join
- * keeps every scene's own. An upscale reports the silent file and the one
- * with sound; a scene's own run, only the one.
- */
-const soundtracked = (job: Job | undefined): JobOutput | undefined =>
-  job?.phase === "done"
-    ? (job.outputs.find(
-        (file) => (file.type || "output") === "output" && SOUNDTRACKED.test(file.filename),
-      ) ?? savedVideo(job))
-    : undefined;
-
 /** What a run of this project is tagged with in the history. See `Job.musicVideo`. */
 const tagFor = (
   project: MusicVideoProject,
@@ -357,9 +318,6 @@ function retimed(scenes: ProjectScene[]): ProjectScene[] {
   const windows = storyWindows(scenes.map((scene) => scene.seconds));
   return scenes.map((scene, index) => ({ ...scene, ...windows[index] }));
 }
-
-const failed = (job: Job | undefined) =>
-  job !== undefined && ["error", "cancelled", "unknown"].includes(job.phase);
 
 /** Which scene a unit is of, where it is of one. */
 const sceneOf = (unit: string): number | undefined => (unit.includes(":") ? Number(unit.split(":")[1]) : undefined);
@@ -515,11 +473,7 @@ export function useMusicVideo({
   );
   /** Let go of parts whose sending never got an answer, because someone asked for them again. */
   const letGo = useCallback(
-    (id: string, units: string[]) =>
-      edit(id, (current) => {
-        const unsure = units.filter((unit) => current.sending?.[unit]?.stage === "uncertain");
-        return unsure.length > 0 ? newAttempt(current, unsure) : current;
-      }),
+    (id: string, units: string[]) => edit(id, (current) => withoutUncertain(current, units)),
     [edit],
   );
   const jobFor = useCallback(
@@ -562,7 +516,7 @@ export function useMusicVideo({
         .filter(
           (job) =>
             job.derivedFrom === promptId &&
-            !failed(job) &&
+            !hasFailed(job) &&
             job.submittedAt >= (project.upscalesSince ?? 0),
         )
         .at(-1);
@@ -691,7 +645,7 @@ export function useMusicVideo({
         scenes: project.kind === "story" ? retimed(scenes) : scenes,
       }));
       forget(planJob.promptId);
-    } else if (failed(planJob)) {
+    } else if (hasFailed(planJob)) {
       setError(planJob.error ?? "The plan did not come back. Try again.");
       fold((current) => ({ ...current, planPromptId: undefined }));
     }
@@ -760,7 +714,7 @@ export function useMusicVideo({
   useEffect(() => {
     if (!project || !shotsJob || project.scenes.some((scene) => scene.shot)) return;
     const done = shotsJob.phase === "done";
-    if (!done && !failed(shotsJob)) return;
+    if (!done && !hasFailed(shotsJob)) return;
     const shots = done ? readShots(shotsJob.briefs ?? {}, project.scenes.length) : [];
     if (!done) {
       setError(
@@ -783,7 +737,7 @@ export function useMusicVideo({
     if (!project) return;
     project.scenes.forEach((scene, index) => {
       const job = scene.rewritePromptId ? byId.get(scene.rewritePromptId) : undefined;
-      if (!job || (job.phase !== "done" && !failed(job))) return;
+      if (!job || (job.phase !== "done" && !hasFailed(job))) return;
       const shot = job.phase === "done" ? readShots(job.briefs ?? {}, project.scenes.length)[index] : "";
       if (!shot) setError(job.error ?? `Scene ${index + 1}'s shot was not rewritten.`);
       edit(project.id, (current) =>
@@ -893,7 +847,7 @@ export function useMusicVideo({
   const revisionsTaken = useRef(new Set<string>());
   useEffect(() => {
     if (!project || !reviseJob || revisionsTaken.current.has(reviseJob.promptId)) return;
-    if (reviseJob.phase !== "done" && !failed(reviseJob)) return;
+    if (reviseJob.phase !== "done" && !hasFailed(reviseJob)) return;
     revisionsTaken.current.add(reviseJob.promptId);
     const ask = project.revising ?? "";
     const reply = reviseJob.phase === "done" ? (reviseJob.briefs?.[PLAN_BRIEF] ?? Object.values(reviseJob.briefs ?? {})[0] ?? "") : "";
@@ -975,7 +929,7 @@ export function useMusicVideo({
     if (busy) return busy;
     if (!project) return "idle";
     if (final) return "done";
-    if (stitchJob && !failed(stitchJob)) return "stitching";
+    if (stitchJob && !hasFailed(stitchJob)) return "stitching";
     if (!project.scenes.some((scene) => scene.shot)) {
       return project.planPromptId || project.shotsPromptId ? "planning" : "idle";
     }
@@ -990,7 +944,7 @@ export function useMusicVideo({
     const behind = project.scenes.some((scene, index) => scene.waiting || chainStale(project, index));
     if (!behind && sceneJobs.every((job) => job?.phase === "done")) return "rendered";
     if (project.scenes.some((scene) => scene.waiting)) return "rendering";
-    if (sceneJobs.some((job) => job && !failed(job)) && !sceneJobs.every((job) => job?.phase === "done")) {
+    if (sceneJobs.some((job) => job && !hasFailed(job)) && !sceneJobs.every((job) => job?.phase === "done")) {
       return "rendering";
     }
     if (behind) return "planned";
@@ -999,14 +953,14 @@ export function useMusicVideo({
 
   // A stitch that failed says so and lets the button be pressed again.
   useEffect(() => {
-    if (!project || !stitchJob || !failed(stitchJob)) return;
+    if (!project || !stitchJob || !hasFailed(stitchJob)) return;
     setError(stitchJob.error ?? "The scenes could not be joined.");
     edit(project.id, (current) =>
       current.stitchPromptId === stitchJob.promptId ? { ...current, stitchPromptId: undefined } : current,
     );
   }, [project, stitchJob, edit]);
   useEffect(() => {
-    if (!project || !upscaledStitchJob || !failed(upscaledStitchJob)) return;
+    if (!project || !upscaledStitchJob || !hasFailed(upscaledStitchJob)) return;
     setError(upscaledStitchJob.error ?? "The upscaled scenes could not be joined.");
     edit(project.id, (current) =>
       current.upscaledStitchPromptId === upscaledStitchJob.promptId
@@ -1519,7 +1473,7 @@ export function useMusicVideo({
       const job = jobNow(scene.promptId);
       // A scene that carries on from a take of the scene before that the
       // video no longer uses is rendered again, from the one it does.
-      if (scene.promptId && !failed(job) && !chainStale(current, index)) continue;
+      if (scene.promptId && !hasFailed(job) && !chainStale(current, index)) continue;
       // A scene put in by hand and not yet written: nothing to send.
       if (!scene.shot.trim()) {
         setError(
@@ -1528,7 +1482,7 @@ export function useMusicVideo({
         break;
       }
       const result = await sendScene(id, index, {
-        fresh: failed(job),
+        fresh: hasFailed(job),
         allow: (now) => (now.stops ?? 0) === stops && now.scenes[index].promptId === scene.promptId,
       });
       if (result.kind === "missing") {
@@ -1554,18 +1508,15 @@ export function useMusicVideo({
       const units = [...stopping].map((index) => unitKey("scene", index));
       const claims = get()?.sending ?? {};
       edit(current.id, (now) => ({
-        ...withoutClaims(now, units.filter((unit) => now.sending?.[unit]?.stage === "preparing")),
+        ...withoutUnsent(now, units),
         ...(all ? { stops: (now.stops ?? 0) + 1 } : {}),
         scenes: now.scenes.map((scene, i) => (stopping.has(i) ? { ...scene, waiting: undefined } : scene)),
       }));
-      const going = new Set([
-        ...units.flatMap((unit) => (claims[unit]?.stage === "sent" ? (claims[unit].promptId ?? []) : [])),
-        ...[...stopping].flatMap((index) => {
-          const job = jobNow(current.scenes[index]?.promptId);
-          return job && isActive(job) ? [job.promptId] : [];
-        }),
-      ]);
-      const stopped = await Promise.all([...going].map((promptId) => cancel(promptId)));
+      const going = goingRuns(
+        units.map((unit) => claims[unit]),
+        [...stopping].map((index) => jobNow(current.scenes[index]?.promptId)),
+      );
+      const stopped = await Promise.all(going.map((promptId) => cancel(promptId)));
       const missed = stopped.filter((ok) => !ok).length;
       if (missed > 0) {
         setError(
@@ -1619,7 +1570,7 @@ export function useMusicVideo({
       const before = project.scenes[index - 1];
       if (before.waiting) return;
       const beforeJob = jobFor(before);
-      if (!before.promptId || failed(beforeJob)) {
+      if (!before.promptId || hasFailed(beforeJob)) {
         setError(
           `Scene ${index + 1} carries on from scene ${index}, which has no finished clip. Render scene ${index} again, then this one.`,
         );
@@ -1699,8 +1650,12 @@ export function useMusicVideo({
       const clips = current.scenes.map((scene) => {
         // A story keeps each scene's sound; a music video lays the song over
         // silent ones.
-        const saved = story ? soundtracked(pick(scene)) : savedVideo(pick(scene));
+        const saved = story ? savedVideoWithSound(pick(scene)) : savedVideo(pick(scene));
         if (!saved) return null;
+        // Trimming a scene re-encodes the sound it has, and FFmpeg's AAC encoder
+        // can abort on a soundtrack it decoded without complaint — taking
+        // ComfyUI down with it, every time the join is sent (one 4K upscale of
+        // 13, 2026-10-30). The silent copy has none to re-encode.
         const output = story ? saved : silentCopy(saved);
         const seconds = keptFrames(scene) / FPS;
         // An upscaled story takes each scene's sound from the take it
@@ -1711,9 +1666,7 @@ export function useMusicVideo({
           if (!take) return null;
           // Its sound is trimmed to this, so the take's measured length where
           // ComfyUI kept it: a scene's plan can run a few frames past its clip.
-          const measured = take.metadata?.duration;
-          const length = typeof measured === "number" && measured > 0 ? measured : seconds;
-          return { file: loaderName(output), seconds: length, sound: loaderName(take) };
+          return { file: loaderName(output), seconds: measuredSeconds(take) ?? seconds, sound: loaderName(take) };
         }
         return { file: loaderName(output), seconds };
       });
@@ -1791,7 +1744,7 @@ export function useMusicVideo({
       const scene = current.scenes[index];
       if (!scene) return;
       const existing = jobNow(scene.upscalePromptId);
-      if (only ? !only.includes(index) : scene.upscalePromptId && !failed(existing)) continue;
+      if (only ? !only.includes(index) : scene.upscalePromptId && !hasFailed(existing)) continue;
       const output = savedVideo(jobNow(scene.promptId));
       if (!output) {
         setError(`Scene ${index + 1} has no finished clip to upscale yet.`);
@@ -2137,7 +2090,7 @@ export function useMusicVideo({
     upscale: {
       done: upscalesDone,
       active: upscaleJobs.some((job) => job && (job.phase === "queued" || job.phase === "running")),
-      joining: Boolean(upscaledStitchJob && !upscaledFinal && !failed(upscaledStitchJob)),
+      joining: Boolean(upscaledStitchJob && !upscaledFinal && !hasFailed(upscaledStitchJob)),
     },
     upscaleAll,
     upscaleAgain,

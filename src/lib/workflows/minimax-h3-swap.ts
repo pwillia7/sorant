@@ -10,15 +10,19 @@ import {
   SLICE_FPS,
 } from "./slices";
 import {
+  BACK_PARAM,
+  BACK_VIEW_EDIT,
   boxInPixels,
   CARRY_MASK_PREFIX,
   END_MASK_PREFIX,
   EVERYONE,
+  FROM_BEHIND_PARAM,
   parsePick,
   pointsInPixels,
   PICK_PARAM,
   SUBJECT_BOX_PARAM,
   SUBJECT_MASK_PARAM,
+  VOICE_ON_PARAM,
 } from "./subject-box";
 import type { ParamDef, ParamValue, WorkflowDef } from "./types";
 import { finalizeVoice, VOICE_NODE_IDS, VOICE_PLAN_PARAM, VOICE_REFERENCE_PARAM, voiceNodes, voiceParams } from "./voice";
@@ -80,14 +84,6 @@ import { finalizeVoice, VOICE_NODE_IDS, VOICE_PLAN_PARAM, VOICE_REFERENCE_PARAM,
 
 const VIDEO_PARAM = "source_video";
 const IMAGE_PARAM = "character_image";
-/** The character from behind, as <Picture 2>. Optional. See `BACK_VIEW`. */
-export const BACK_PARAM = "character_back_image";
-/**
- * "1" when the run is of someone with their back to the camera throughout:
- * the back view goes in as the only picture. Written by the page for a
- * segment a redo set to back to the camera. See `FROM_BEHIND_PROMPT`.
- */
-export const FROM_BEHIND_PARAM = "from_behind";
 const CLIP_SECONDS_PARAM = "clip_seconds";
 const KEEP_SOUND_PARAM = "keep_sound";
 const MEGAPIXELS_PARAM = "megapixels";
@@ -260,10 +256,6 @@ function fromBehindPrompt(values: Record<string, ParamValue>): string {
     .filter(Boolean)
     .join(" ");
 }
-
-/** The Image Edit that makes the back view from the character's picture. */
-export const BACK_VIEW_EDIT =
-  "Show this same person from directly behind, wearing exactly the same clothes, hat and accessories, worn the same way: the back of the head and hair, and the back of every garment. Anything printed on the front of the clothes does not show from behind. Same plain background, same framing, same lighting.";
 
 /**
  * Up to how many matches SAM3 Detect returns. Core's SAM3 text encoder keeps
@@ -909,9 +901,6 @@ function passThrough(graph: ComfyGraph, values: Record<string, ParamValue>) {
   };
   graph.save.inputs.video = ["original_video", 0];
 }
-
-/** "Change the voice too": the swap's sound given a new voice. */
-export const VOICE_ON_PARAM = "voice_on";
 
 export const swapParams: ParamDef[] = [
   {

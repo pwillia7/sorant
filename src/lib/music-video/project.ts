@@ -1436,9 +1436,6 @@ function unescapeJson(raw: string): string {
   }
 }
 
-/** Whether a scene is still to be (re)submitted. */
-export const needsRender = (scene: ProjectScene): boolean => !scene.promptId;
-
 /**
  * Whether a scene is rendered carrying on from the one before it rather than
  * drawn afresh: a multi-scene video's, marked to, and never the first.

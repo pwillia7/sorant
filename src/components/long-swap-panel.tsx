@@ -10,19 +10,18 @@ import {
   type Facing,
   type LongSwapController,
   type SegmentChoice,
-  type SegmentState,
 } from "@/hooks/use-long-swap";
-import { BACK_PARAM, BACK_VIEW_EDIT } from "@/lib/workflows/minimax-h3-swap";
 import { ImageUpload } from "./ui/image-upload";
 import { MadeFrom } from "./ui/image-made-from";
 import { withToken } from "@/lib/client";
 import { formatDuration, totalRenderMs, type Job } from "@/lib/jobs";
 import { MUSIC_VIDEO_FRAME_RATES, MUSIC_VIDEO_UPSCALE_SIZES } from "@/lib/music-video/project";
+import type { UnitState } from "@/lib/project-ledger";
 import { frameSeekTime } from "@/lib/scene-cuts";
 import { CHAIN_HISTORY, MAX_SEGMENTS, segmentFrames, SLICE_FPS, splitRange } from "@/lib/workflows/slices";
 import type { ParamValue } from "@/lib/workflows/types";
 import { ShotPlanner } from "./shot-planner";
-import { MAX_CHECK_SECONDS, PICK_PARAM, pointedOut, SUBJECT_BOX_PARAM } from "@/lib/workflows/subject-box";
+import { BACK_PARAM, BACK_VIEW_EDIT, MAX_CHECK_SECONDS, PICK_PARAM, pointedOut, SUBJECT_BOX_PARAM } from "@/lib/workflows/subject-box";
 import { BoxPicker, inputVideoUrl } from "./ui/box-picker";
 import { ClipPlayer, type ClipItem } from "./ui/clip-player";
 import { JobRunTime, RunTime } from "./ui/run-time";
@@ -45,7 +44,7 @@ export function SegmentBadge({
   chosen,
   running = "swapping",
 }: {
-  state: SegmentState;
+  state: UnitState;
   /** What a running segment is doing. */
   running?: string;
   job: Job | undefined;

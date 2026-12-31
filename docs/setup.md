@@ -461,7 +461,6 @@ Fill in `.env.local`:
 | `COMFY_URL` | **Required.** ComfyUI's address, no trailing slash. `http://127.0.0.1:8188` when the app runs on the ComfyUI machine; the public address from step 2 on Vercel. |
 | `COMFY_API_TOKEN` | The ComfyUI-Login token — see below, and mind the `$` escaping. |
 | `APP_ACCESS_TOKEN` | **The app's password** — what you type at the deployed app's gate. There is no default: make one with `openssl rand -hex 32` (or, on Windows, `node -e "console.log(crypto.randomBytes(32).toString('hex'))"`) and keep it in a password manager, or replace it with something easier to type. To change it later, change it here and in Vercel's environment variables, then redeploy. Optional locally, **required before deploying**. |
-| `GENERATION_TIMEOUT_SECONDS` | How long the UI waits on a run before giving up. Default 1800. |
 | `COMFY_BASIC_AUTH` | Optional `user:password`, if ComfyUI sits behind basic auth instead. |
 | `COMFY_AUTH_HEADER_NAME` / `_VALUE` | Optional custom auth header, for other proxies. |
 | `NIGHTLY_RESTART_HOUR` | Optional. The hour (0–23) to restart ComfyUI every night, when nothing is running or queued. Unset, it never does. See "Restarting ComfyUI" below. |

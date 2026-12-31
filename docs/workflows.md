@@ -34,7 +34,7 @@ with the overview table, then jump to the one you are using.
 Six target **MiniMax H3** and produce a video with a generated audio track.
 Text to Image and Picture character swap run **MiniMax H3 Image**, the still
 model. They share sampling, timing and encoding controls via
-`minimax-common.ts`.
+`minimax-common.ts`; what the directors are told is in `minimax-directors.ts`.
 
 | Workflow | Output size comes from |
 | --- | --- |

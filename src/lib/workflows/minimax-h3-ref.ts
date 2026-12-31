@@ -9,20 +9,14 @@ import {
   rewriteNode,
 } from "./rewrite-model";
 import {
-  MAX_SCRIPT_LINES,
-  SCRIPT_WORDS_PER_15S,
-  SCRIPT_WORDS_PER_LINE,
-  parseScript,
   scriptDirectorBlock,
   scriptNodes,
-  scriptTargets,
 } from "./script-lines";
 import { checkScriptLines, SCRIPT_PARAM, scriptParam } from "./script-param";
 import { isSet } from "./types";
 import type { ParamDef, ParamValue, WorkflowDef, TextParam } from "./types";
 import {
   FRAME_EXPRESSION,
-  LITERAL_PROMPT,
   directorBypassFor,
   effectiveSeconds,
   directorTarget,
@@ -30,7 +24,6 @@ import {
   durationParam,
   lookBlock,
   lookParam,
-  REFERENCE_DIRECTOR,
   TRACK_WORDS,
   VOICE_WORDS,
   audioKeepHidesWords,
@@ -58,6 +51,7 @@ import {
   wordsParam,
   type MinimaxNodeIds,
 } from "./minimax-common";
+import { REFERENCE_DIRECTOR } from "./minimax-directors";
 
 /**
  * MiniMax H3 reference-to-video: up to four reference images steer the subject,

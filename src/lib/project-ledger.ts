@@ -1,6 +1,6 @@
 "use client";
 
-import type { Job, JobPhase, MusicVideoPart } from "@/lib/jobs";
+import { isActive, lostTrackOf, type Job, type JobPhase, type MusicVideoPart, type RecheckStatus } from "@/lib/jobs";
 
 /**
  * What a project has sent, kept on the project itself.
@@ -141,6 +141,10 @@ export function takesOf(project: ProjectLedger, jobs: Job[], part: MusicVideoPar
     .sort((a, b) => b.submittedAt - a.submittedAt);
 }
 
+/** The same, newest only, by the project's own record: for asking inside a transaction. */
+export const recordedTake = (project: ProjectLedger, part: MusicVideoPart, scene?: number): Job | undefined =>
+  takesOf(project, Object.values(project.runs ?? {}) as Job[], part, scene)[0];
+
 const without = <T,>(record: Record<string, T> | undefined, keys: string[]): Record<string, T> | undefined => {
   if (!record || !keys.some((key) => key in record)) return record;
   const rest = Object.fromEntries(Object.entries(record).filter(([key]) => !keys.includes(key)));
@@ -157,6 +161,46 @@ export function newAttempt<P extends ProjectLedger>(project: P, units: string[])
   const attempts = { ...project.attempts };
   for (const unit of units) attempts[unit] = attemptOf(project, unit) + 1;
   return { ...withoutClaims(project, units), attempts };
+}
+
+/** Units whose sending never got an answer let go of, because someone asked for them again. */
+export function withoutUncertain<P extends ProjectLedger>(project: P, units: string[]): P {
+  const unsure = units.filter((unit) => project.sending?.[unit]?.stage === "uncertain");
+  return unsure.length > 0 ? newAttempt(project, unsure) : project;
+}
+
+/** Stop, for units nothing has gone out for yet: their claims let go. */
+export const withoutUnsent = <P extends ProjectLedger>(project: P, units: string[]): P =>
+  withoutClaims(project, units.filter((unit) => project.sending?.[unit]?.stage === "preparing"));
+
+/** Stop, for the rest: every run on its way to ComfyUI, queued there or running, once each. */
+export const goingRuns = (claims: Array<Claim | undefined>, jobs: Array<Job | undefined>): string[] => [
+  ...new Set([
+    ...claims.flatMap((claim) => (claim?.stage === "sent" && claim.promptId ? [claim.promptId] : [])),
+    ...jobs.flatMap((job) => (job && isActive(job) ? [job.promptId] : [])),
+  ]),
+];
+
+/**
+ * Resume, for takes that failed: the ids of those that may be made again. One
+ * ComfyUI lost touch with is asked about first, since it may still be
+ * rendering, or be done. Null when ComfyUI did not answer for one of them, and
+ * then nothing may be.
+ */
+export async function failedForGood(
+  takes: Array<Job | undefined>,
+  recheckLost: (promptIds: string[]) => Promise<Record<string, RecheckStatus> | null>,
+): Promise<Set<string> | null> {
+  const failed = takes.flatMap((job) => (job && hasFailed(job) ? [job] : []));
+  const lost = failed.filter(lostTrackOf).map((job) => job.promptId);
+  const answers = lost.length > 0 ? await recheckLost(lost) : {};
+  if (lost.some((id) => !answers?.[id])) return null;
+  return new Set(
+    failed.flatMap((job) => {
+      const answer = answers?.[job.promptId]?.state;
+      return !lostTrackOf(job) || answer === "unknown" || answer === "error" ? [job.promptId] : [];
+    }),
+  );
 }
 
 /**
@@ -305,3 +349,19 @@ export function upgradeProject<P extends ProjectLedger>(
 }
 
 export const hasFailed = (job: Job | undefined): boolean => job !== undefined && FAILED.has(job.phase);
+
+/**
+ * Where a part of a chain has got to. `waiting` has not been sent, by the
+ * project's own record. `sending` is on its way, and `uncertain` may or may
+ * not have arrived.
+ */
+export type UnitState = "waiting" | "sending" | "uncertain" | "queued" | "running" | "done" | "failed";
+
+/** The same, from the part's newest take and any claim on it. */
+export function unitState(job: Job | undefined, claim: Claim | undefined): UnitState {
+  if (claim) return claim.stage === "uncertain" ? "uncertain" : "sending";
+  if (!job) return "waiting";
+  if (job.phase === "done") return "done";
+  if (hasFailed(job)) return "failed";
+  return job.phase === "running" ? "running" : "queued";
+}

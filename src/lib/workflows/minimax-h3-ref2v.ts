@@ -21,12 +21,12 @@ import {
   literalPromptParam,
   promptParam,
   promptTarget,
-  REMIX_DIRECTOR,
   samplingParams,
   wordsBlocks,
   wordsParam,
   type MinimaxNodeIds,
 } from "./minimax-common";
+import { REMIX_DIRECTOR } from "./minimax-directors";
 
 /**
  * MiniMax H3 remix: rebuild a clip you already have.

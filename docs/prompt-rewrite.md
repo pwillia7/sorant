@@ -187,7 +187,7 @@ agree with each other either:
   characters into neutral poses, and motion already underway carried through
   the join. It also holds the previous clip's dialogue to the previous clip.
 
-All of them live in `minimax-common.ts` and are workflow data: treat them as
+All of them live in `minimax-directors.ts` and are workflow data: treat them as
 data, not prose to tidy. The camera vocabulary in particular is a closed list,
 and a synonym that reads better is worse.
 

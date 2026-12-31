@@ -1,7 +1,6 @@
 import { mount, openTab, restoreClock, storedJob, theDisk, useFakeClock, type Mounted, type Tab } from "./support/hooks";
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
-import { IDBFactory } from "fake-indexeddb";
 import { useJobs } from "@/hooks/use-jobs";
 import type { ProjectLedger } from "@/lib/project-ledger";
 import { box, deferred, REMIX, seed, usePage } from "./support/projects";

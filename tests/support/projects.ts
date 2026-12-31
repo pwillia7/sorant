@@ -90,11 +90,14 @@ export const tagged = (kind: Kind, part: string, scene?: number, extra: object =
  * A project of `count` parts as this version keeps it, with `finished` of them
  * done and joined if that is all, written straight to a tab's storage.
  */
-export async function seed(tab: Tab, kind: Kind, count: number, finished: number, extra: object = {}, joined = finished === count) {
+export async function seed(
+  tab: Tab, kind: Kind, count: number, finished: number, extra: object = {}, joined = finished === count,
+  outputs: (part: number) => object[] = (part) => done(`take-${part}.mp4`).outputs,
+) {
   const parts = Array.from({ length: count }, (_, i) => i);
   const jobs = [
     ...parts.slice(0, finished).map((i) =>
-      storedJob(`take-${i}`, { ...done(`take-${i}.mp4`), phase: "done", submittedAt: NOW - 200_000 + i, ...tagged(kind, "scene", i) })),
+      storedJob(`take-${i}`, { ...done(), outputs: outputs(i), phase: "done", submittedAt: NOW - 200_000 + i, ...tagged(kind, "scene", i) })),
     ...(joined ? [storedJob("joined", { ...done("joined.mp4"), phase: "done", ...tagged(kind, "join") })] : []),
   ];
   const base = { id: "p", ledger: 1, createdAt: NOW, title: "a boat", modes: {}, values: { source_video: "clip.mp4", seed: 1, prompt: "a boat" } };

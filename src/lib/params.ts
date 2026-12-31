@@ -30,7 +30,6 @@ import type { RunModes } from "@/lib/workflows/modes";
 import {
   applyPatch,
   enabledPatches,
-  patchBaseFor,
   patchBaseProblems,
   patchChoice,
   type AppliedPatch,

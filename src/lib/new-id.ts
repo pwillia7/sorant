@@ -10,3 +10,10 @@ export function newId(): string {
   const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
+
+/** A seed for a whole project, fixed when it starts so that every part is made alike. */
+export const randomSeed = (): number => Math.floor(Math.random() * 2 ** 31);
+export const seedOr = (value: unknown): number => {
+  const seed = Number(value);
+  return Number.isInteger(seed) && seed >= 0 ? seed : randomSeed();
+};

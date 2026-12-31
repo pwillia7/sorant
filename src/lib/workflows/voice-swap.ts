@@ -1,7 +1,10 @@
 import type { ComfyGraph } from "@/lib/comfy";
 import { ParamError } from "@/lib/params";
 import type { ParamDef, ParamValue, WorkflowDef } from "./types";
-import { finalizeVoice, H3_ENGINE, parseVoicePlan, VOICE_ENGINE_PARAM, VOICE_PLAN_PARAM, VOICE_REFERENCE_PARAM, voiceNodes, voiceParams } from "./voice";
+import {
+  AUDIO_ONLY_PARAM, finalizeVoice, H3_ENGINE, parseVoicePlan, VOICE_ENGINE_PARAM, VOICE_PLAN_PARAM, VOICE_REFERENCE_PARAM,
+  VOICE_SPEAKERS_ID, voiceNodes, voiceParams,
+} from "./voice";
 import {
   finalizeRevoice,
   H3_STRENGTH_DEFAULT,
@@ -28,10 +31,8 @@ import { PART_PREVIEW_PREFIX, PART_RAW_PREFIX, parseWindowValue } from "./voice-
  */
 
 export const VOICE_SWAP_ID = "voice-swap";
-export const VOICE_SPEAKERS_ID = "voice-speakers";
 const VIDEO_PARAM = "source_video";
 const AUDIO_PARAM = "source_audio";
-export const AUDIO_ONLY_PARAM = "audio_only";
 /** The clip's running time, measured by the browser: how many windows H3 cuts it into. */
 export const CLIP_SECONDS_PARAM = "clip_seconds";
 /**

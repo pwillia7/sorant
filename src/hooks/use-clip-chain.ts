@@ -2,14 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { JobsController } from "@/hooks/use-jobs";
-import { clipRef } from "@/hooks/use-long-swap";
 import { UnsavedError, useProject, type ProjectRun } from "@/hooks/use-project";
 import { isSilentClip } from "@/lib/audio-track";
 import type { ProjectSlot } from "@/lib/app-store";
 import { api } from "@/lib/client";
-import { lostTrackOf, type Job, type JobOutput, type MusicVideoPart, type MusicVideoTag } from "@/lib/jobs";
+import { loaderName, measuredSeconds, savedVideo } from "@/lib/job-outputs";
+import type { Job, JobOutput, MusicVideoPart, MusicVideoTag } from "@/lib/jobs";
 import {
-  hasFailed, newAttempt, resendUncertain, takesOf, unitKey, withoutClaims, type Claim, type ProjectLedger,
+  failedForGood, goingRuns, newAttempt, recordedTake, resendUncertain, takesOf, unitKey, unitState, withoutUncertain, withoutUnsent,
+  type ProjectLedger, type UnitState,
 } from "@/lib/project-ledger";
 import type { RunModes } from "@/lib/workflows/modes";
 import { CHAIN_FPS, chainValue, chainWindows, type ChainWindow } from "@/lib/workflows/chain";
@@ -23,7 +24,7 @@ import {
   windowRange,
   windowValue,
 } from "@/lib/workflows/voice-windows";
-import { newId } from "@/lib/new-id";
+import { newId, randomSeed, seedOr } from "@/lib/new-id";
 
 /**
  * A Remix of a clip longer than one window, as a chain of runs (chain.ts).
@@ -60,12 +61,6 @@ export const VOICE_CHAIN_STORAGE_KEY = "sorant-voice-chain" as const;
 
 type SubmitModes = RunModes & { lowVram?: boolean; localDirector?: string; rewriteModel?: string };
 
-/**
- * `waiting` has not been sent, by this project's own record. `sending` is on
- * its way, and `uncertain` may or may not have arrived. See project-ledger.ts.
- */
-export type WindowState = "waiting" | "sending" | "uncertain" | "queued" | "running" | "done" | "failed";
-
 export interface ClipChainProject extends ProjectLedger {
   id: string;
   /** The workflow every window runs. */
@@ -94,7 +89,7 @@ export interface ClipChainController {
   project: ClipChainProject | null;
   /** Each window's newest take, in clip order. */
   windowJobs: Array<Job | undefined>;
-  states: WindowState[];
+  states: UnitState[];
   joinJob: Job | undefined;
   sending: boolean;
   error: string | null;
@@ -105,15 +100,6 @@ export interface ClipChainController {
   /** Remix one finished window again, with a new seed. */
   redo: (index: number) => void;
   clear: () => void;
-}
-
-/** Where a part of a chain has got to, from its newest take and any claim on it. */
-export function stateOf(job: Job | undefined, claim: Claim | undefined): WindowState {
-  if (claim) return claim.stage === "uncertain" ? "uncertain" : "sending";
-  if (!job) return "waiting";
-  if (job.phase === "done") return "done";
-  if (hasFailed(job)) return "failed";
-  return job.phase === "running" ? "running" : "queued";
 }
 
 /** How many frames a window delivers, the last one to the end of the clip. */
@@ -138,8 +124,6 @@ export function voicePartFiles(job: Job | undefined): { raw?: JobOutput; preview
   );
   return { raw: sounds.find((file) => isRawPart(file.filename)), preview: sounds.find((file) => !isRawPart(file.filename)) };
 }
-
-const randomSeed = () => Math.floor(Math.random() * 2 ** 31);
 
 export function useClipChain({
   workflow,
@@ -175,7 +159,7 @@ export function useClipChain({
     [project, own],
   );
   const states = useMemo(
-    () => windowJobs.map((job, index) => stateOf(job, project?.sending?.[unitKey("scene", index)])),
+    () => windowJobs.map((job, index) => unitState(job, project?.sending?.[unitKey("scene", index)])),
     [windowJobs, project],
   );
   const joinJob = useMemo(() => {
@@ -224,9 +208,7 @@ export function useClipChain({
    * frames, an ordinary part.
    */
   const tailOf = useCallback(async (job: Job): Promise<string> => {
-    const saved = job.outputs.find(
-      (file) => (file.type || "output") === "output" && /\.(mp4|webm|mov|mkv)$/i.test(file.filename),
-    );
+    const saved = savedVideo(job);
     if (!saved) return "";
     const { tail } = await api<{ tail?: string | null }>("/api/remix", {
       method: "POST",
@@ -263,7 +245,7 @@ export function useClipChain({
             unit: unitKey("scene", index),
             allow: (current) =>
               !current.paused &&
-              takesOf(current, Object.values(current.runs ?? {}) as Job[], "scene", index).length === 0 &&
+              !recordedTake(current, "scene", index) &&
               // Carrying on from the take it is about to be handed, not one redone since.
               (!before || (current.attempts?.[unitKey("scene", index - 1)] ?? 0) === (before.musicVideo?.attempt ?? 0)),
             failed: paused,
@@ -316,12 +298,11 @@ export function useClipChain({
           return;
         }
         const seedParam = chain.seedParam ?? "seed";
-        const voiceSeed = Number(values[seedParam]);
         replace({
           id: newId(),
           ledger: 1,
           workflowId: workflow.id,
-          values: { ...values, [seedParam]: Number.isInteger(voiceSeed) && voiceSeed >= 0 ? voiceSeed : randomSeed() },
+          values: { ...values, [seedParam]: seedOr(values[seedParam]) },
           modes,
           windows,
           seconds,
@@ -331,7 +312,6 @@ export function useClipChain({
         });
         return;
       }
-      const seed = Number(values.seed);
       const prompt = String(values.prompt ?? "").trim();
       const continuous = chain.continuous !== undefined && values[chain.continuous.param] === true;
       replace({
@@ -340,7 +320,7 @@ export function useClipChain({
         workflowId: workflow.id,
         // One seed for every window, fixed now, so a random seed does not
         // make each part a different remix.
-        values: { ...values, seed: Number.isInteger(seed) && seed >= 0 ? seed : randomSeed() },
+        values: { ...values, seed: seedOr(values.seed) },
         modes,
         windows: chainWindows(seconds, continuous),
         seconds,
@@ -360,23 +340,17 @@ export function useClipChain({
   const resume = useCallback(async () => {
     if (!project) return;
     setError(null);
-    const lost = windowJobs.flatMap((job) => (job && lostTrackOf(job) ? [job.promptId] : []));
-    const answers = lost.length > 0 ? await recheckLost(lost) : {};
-    const unanswered = lost.filter((id) => !answers?.[id]);
-    if (unanswered.length > 0) {
+    const again = await failedForGood(windowJobs, recheckLost);
+    if (!again) {
       setError("ComfyUI did not say what became of a part it may still have, so nothing was sent. Press Resume to ask again.");
       return;
     }
-    const again = windowJobs.flatMap((job, index) =>
-      job && hasFailed(job) && (!lostTrackOf(job) || answers?.[job.promptId]?.state === "unknown" || answers?.[job.promptId]?.state === "error")
-        ? [{ unit: unitKey("scene", index), promptId: job.promptId, index }]
-        : [],
-    );
     edit(project.id, (current) => {
-      const own = Object.values(current.runs ?? {}) as Job[];
       // Only those still on the take that failed: another tab may have resumed.
-      const units = again.filter(({ index, promptId }) => takesOf(current, own, "scene", index)[0]?.promptId === promptId);
-      return { ...resendUncertain(newAttempt(current, units.map(({ unit }) => unit))), paused: false };
+      const units = current.windows.flatMap((_, index) =>
+        again.has(recordedTake(current, "scene", index)?.promptId ?? "") ? [unitKey("scene", index)] : [],
+      );
+      return { ...resendUncertain(newAttempt(current, units)), paused: false };
     });
   }, [project, windowJobs, recheckLost, edit]);
 
@@ -384,17 +358,9 @@ export function useClipChain({
   const stop = useCallback(async () => {
     if (!project) return;
     const { sending: claims = {} } = get() ?? {};
-    const preparing = Object.keys(claims).filter((unit) => claims[unit].stage === "preparing");
-    edit(project.id, (current) => ({
-      ...withoutClaims(current, preparing.filter((unit) => current.sending?.[unit]?.stage === "preparing")),
-      paused: true,
-    }));
-    const going = [
-      ...Object.values(claims).flatMap((claim) => (claim.stage === "sent" && claim.promptId ? [claim.promptId] : [])),
-      ...windowJobs.flatMap((job) => (job && (job.phase === "queued" || job.phase === "running") ? [job.promptId] : [])),
-    ];
+    edit(project.id, (current) => ({ ...withoutUnsent(current, Object.keys(claims)), paused: true }));
     let missed = 0;
-    for (const promptId of new Set(going)) if (!(await cancel(promptId))) missed += 1;
+    for (const promptId of goingRuns(Object.values(claims), windowJobs)) if (!(await cancel(promptId))) missed += 1;
     if (missed > 0) {
       setError(`${missed} part${missed === 1 ? "" : "s"} could not be cancelled and may still be rendering. Cancel from the library to retry.`);
     }
@@ -407,12 +373,8 @@ export function useClipChain({
       if (!project) return;
       const last = project.continuous ? project.windows.length : index + 1;
       const indexes = project.windows.flatMap((_, i) => (i >= index && i < last ? [i] : []));
-      for (const i of indexes) {
-        const job = windowJobs[i];
-        if (job && (job.phase === "queued" || job.phase === "running")) void cancel(job.promptId);
-        const claim = project.sending?.[unitKey("scene", i)];
-        if (claim?.stage === "sent" && claim.promptId) void cancel(claim.promptId);
-      }
+      const going = goingRuns(indexes.map((i) => project.sending?.[unitKey("scene", i)]), indexes.map((i) => windowJobs[i]));
+      for (const promptId of going) void cancel(promptId);
       const seed = randomSeed();
       edit(project.id, (current) => ({
         ...newAttempt(current, indexes.map((i) => unitKey("scene", i))),
@@ -436,8 +398,7 @@ export function useClipChain({
           allow: (current) => {
             if (auto && current.paused) return false;
             // Still of these takes.
-            const own = Object.values(current.runs ?? {}) as Job[];
-            return joinTakes === current.windows.map((_, i) => takesOf(current, own, "scene", i)[0]?.promptId ?? "").join(",");
+            return joinTakes === current.windows.map((_, i) => recordedTake(current, "scene", i)?.promptId ?? "").join(",");
           },
           // Once per set of takes, whatever comes of it.
           once: (current) => !auto || current.joinTried !== joinTakes,
@@ -464,8 +425,7 @@ export function useClipChain({
     if (project.kind === "voice") {
       const windows = windowJobs.map((job, index) => {
         const raw = voicePartFiles(job).raw;
-        const file = raw ? `${raw.subfolder ? `${raw.subfolder}/` : ""}${raw.filename} [output]` : null;
-        return file ? { file, start: project.windows[index].start / CHAIN_FPS } : null;
+        return raw ? { file: loaderName(raw), start: project.windows[index].start / CHAIN_FPS } : null;
       });
       if (windows.some((window) => window === null)) {
         setError("Every part needs a finished take before they can be joined.");
@@ -484,15 +444,14 @@ export function useClipChain({
       sound !== undefined && String(project.values[sound.param] ?? sound.fallback) === sound.value;
     const soundtrack = keepsClip && source && !isSilentClip(source) ? source : "";
     const clips = windowJobs.map((job, index) => {
-      const file = clipRef(job);
-      if (!file) return null;
+      const saved = savedVideo(job);
+      if (!saved) return null;
+      const file = loaderName(saved);
       // The graph cuts each take to its window, and the sound is cut to
       // match here; a take measured short (a frame lost in the encode) is
       // timed as what it is, so the sound does not run ahead of the picture.
       const planned = windowFrames(project, index) / CHAIN_FPS;
-      const saved = job?.outputs.find((output) => clipRef(job)?.endsWith(`${output.filename} [output]`));
-      const measured = saved?.metadata?.duration;
-      const seconds = typeof measured === "number" && measured > 0 ? Math.min(measured, planned) : planned;
+      const seconds = Math.min(measuredSeconds(saved) ?? planned, planned);
       return soundtrack ? { file, seconds, from: project.windows[index].start / CHAIN_FPS } : { file, seconds };
     });
     if (clips.some((clip) => clip === null)) {
@@ -503,7 +462,7 @@ export function useClipChain({
   }, [project, chain, stitchWorkflow, windowJobs, joinTakes, dispatch, tagFor]);
   /** Asked for by hand, so one ComfyUI never got is no obstacle to another. */
   const join = useCallback(async () => {
-    if (project) edit(project.id, (current) => (current.sending?.join?.stage === "uncertain" ? newAttempt(current, ["join"]) : current));
+    if (project) edit(project.id, (current) => withoutUncertain(current, ["join"]));
     await sendJoin(false);
   }, [project, edit, sendJoin]);
 

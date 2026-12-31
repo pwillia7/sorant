@@ -5,9 +5,11 @@ import type { JobsController } from "@/hooks/use-jobs";
 import { UnsavedError, useProject, type ProjectRun } from "@/hooks/use-project";
 import { api, ApiError, withToken } from "@/lib/client";
 import { isSilentClip } from "@/lib/audio-track";
-import { lostTrackOf, type Job, type JobOutput, type MusicVideoPart, type MusicVideoTag } from "@/lib/jobs";
+import { loaderName, measuredSeconds, savedSound, savedVideo, savedVideoWithSound } from "@/lib/job-outputs";
+import type { Job, JobOutput, MusicVideoPart, MusicVideoTag } from "@/lib/jobs";
 import {
-  hasFailed, newAttempt, resendUncertain, takesOf, unitKey, withoutClaims, type Claim, type ProjectLedger,
+  failedForGood, goingRuns, hasFailed, newAttempt, recordedTake, resendUncertain, takesOf, unitKey, unitState, withoutUncertain, withoutUnsent,
+  type ProjectLedger, type UnitState,
 } from "@/lib/project-ledger";
 import type { RunModes } from "@/lib/workflows/modes";
 import {
@@ -25,18 +27,20 @@ import {
   type ChainSegment,
 } from "@/lib/workflows/slices";
 import {
+  BACK_PARAM,
   CARRY_MASK_PREFIX,
   END_MASK_PREFIX,
+  FROM_BEHIND_PARAM,
   PICK_PARAM,
   pointedOut,
   ruleBesidePoints,
   SUBJECT_BOX_PARAM,
   SUBJECT_MASK_PARAM,
+  VOICE_ON_PARAM,
 } from "@/lib/workflows/subject-box";
 import { defaultValuesFor, type ParamValue, type WorkflowSummary } from "@/lib/workflows/types";
-import { BACK_PARAM, FROM_BEHIND_PARAM, VOICE_ON_PARAM } from "@/lib/workflows/minimax-h3-swap";
-import { AUDIO_ONLY_PARAM } from "@/lib/workflows/voice-swap";
-import { newId } from "@/lib/new-id";
+import { AUDIO_ONLY_PARAM } from "@/lib/workflows/voice";
+import { newId, randomSeed, seedOr } from "@/lib/new-id";
 
 /**
  * A Character swap of a clip too long for one run, as a chain of runs.
@@ -231,17 +235,11 @@ export interface LongSwapProject extends ProjectLedger {
 
 type SubmitModes = RunModes & { lowVram?: boolean; localDirector?: string; rewriteModel?: string };
 
-/**
- * `waiting` has not been sent, by this project's own record. `sending` is on
- * its way, and `uncertain` may or may not have arrived. See project-ledger.ts.
- */
-export type SegmentState = "waiting" | "sending" | "uncertain" | "queued" | "running" | "done" | "failed";
-
 export interface LongSwapController {
   project: LongSwapProject | null;
   /** Each segment's newest take, in clip order. */
   segmentJobs: Array<Job | undefined>;
-  states: SegmentState[];
+  states: UnitState[];
   /** The newest join, if one has been sent. */
   joinJob: Job | undefined;
   /** "Change the voice too": the run converting the clip's sound, once sent. */
@@ -355,36 +353,7 @@ export function startsFresh(project: LongSwapProject, index: number): boolean {
   return Boolean(project.freshEvery && index % project.freshEvery === 0);
 }
 
-function stateOf(job: Job | undefined, claim: Claim | undefined): SegmentState {
-  if (claim) return claim.stage === "uncertain" ? "uncertain" : "sending";
-  if (!job) return "waiting";
-  if (job.phase === "done") return "done";
-  if (hasFailed(job)) return "failed";
-  return job.phase === "running" ? "running" : "queued";
-}
-
-/** The video a segment saved, as LoadVideo names a file in the output folder. */
-export function clipRef(job: Job | undefined): string | null {
-  const saved: JobOutput | undefined =
-    job?.phase === "done"
-      ? job.outputs.find(
-          (file) => (file.type || "output") === "output" && /\.(mp4|webm|mov|mkv)$/i.test(file.filename),
-        )
-      : undefined;
-  if (!saved) return null;
-  const path = saved.subfolder ? `${saved.subfolder}/${saved.filename}` : saved.filename;
-  return `${path} [output]`;
-}
-
-/** A finished run's saved sound, as a file a LoadAudio node can read. */
-function soundRef(job: Job): string | null {
-  if (job.phase !== "done") return null;
-  const saved = job.outputs.find(
-    (file) => (file.type || "output") === "output" && /\.(flac|wav|mp3)$/i.test(file.filename),
-  );
-  if (!saved) return null;
-  return `${saved.subfolder ? `${saved.subfolder}/` : ""}${saved.filename} [output]`;
-}
+const refOf = (file: JobOutput | undefined): string | null => (file ? loaderName(file) : null);
 
 /**
  * The clip the swap was made from, for its sound to run under the join: every
@@ -403,10 +372,7 @@ function soundtrackOf(project: LongSwapProject): string {
  * sound from the clip has to cut it to the picture's length.
  */
 function takeSeconds(job: Job | undefined, project: LongSwapProject, index: number): number {
-  const saved = job?.outputs.find((file) => clipRef(job) === `${file.subfolder ? `${file.subfolder}/` : ""}${file.filename} [output]`);
-  const measured = saved?.metadata?.duration;
-  if (typeof measured === "number" && measured > 0) return measured;
-  return segmentFrames(project.segments[index], project.seconds) / SLICE_FPS;
+  return measuredSeconds(savedVideo(job)) ?? segmentFrames(project.segments[index], project.seconds) / SLICE_FPS;
 }
 
 /** Where in the clip a segment's frames start, as its run cuts them: see `segmentStart` in the swap. */
@@ -416,23 +382,6 @@ function soundFrom(project: LongSwapProject, index: number): number {
   // The swap takes an exact cut time only within a frame of the grid (`segmentOf`).
   const exact = segment.startTime;
   return exact !== undefined && Math.abs(exact - grid) <= 1 / SLICE_FPS ? exact : grid;
-}
-
-/**
- * The upscale's copy of a segment with its sound. VHS writes a silent file and
- * an "-audio" one beside it. The join reads the one with sound, since
- * ConcatenateVideo refuses a mix, but lays the takes' own sound over the
- * result (see sendUpscaledJoin).
- */
-const SOUNDTRACKED = /^(.+_\d{5,})-audio(\.[a-z0-9]+)$/i;
-function soundtrackedRef(job: Job | undefined): string | null {
-  const saved =
-    job?.phase === "done"
-      ? job.outputs.find((file) => (file.type || "output") === "output" && SOUNDTRACKED.test(file.filename))
-      : undefined;
-  if (!saved) return clipRef(job);
-  const path = saved.subfolder ? `${saved.subfolder}/${saved.filename}` : saved.filename;
-  return `${path} [output]`;
 }
 
 /**
@@ -589,10 +538,10 @@ const sceneUnit = (project: Pick<LongSwapProject, "segments">, index: number) =>
   unitKey("scene", segmentTag(project.segments, index));
 
 /** A segment's newest take by the project's own record, for asking inside a transaction. */
-const recordedTake = (project: LongSwapProject, index: number): Job | undefined =>
-  takesOf(project, Object.values(project.runs ?? {}) as Job[], "scene", segmentTag(project.segments, index))[0];
-const recordedTakes = (project: LongSwapProject): string =>
-  project.segments.map((_, index) => recordedTake(project, index)?.promptId ?? "").join(",");
+const segmentTake = (project: LongSwapProject, index: number): Job | undefined =>
+  recordedTake(project, "scene", segmentTag(project.segments, index));
+const segmentTakes = (project: LongSwapProject): string =>
+  project.segments.map((_, index) => segmentTake(project, index)?.promptId ?? "").join(",");
 
 export function useLongSwap({
   workflow,
@@ -639,7 +588,7 @@ export function useLongSwap({
     [project, own],
   );
   const states = useMemo(
-    () => segmentJobs.map((job, index) => stateOf(job, project?.sending?.[sceneUnit(project, index)])),
+    () => segmentJobs.map((job, index) => unitState(job, project?.sending?.[sceneUnit(project, index)])),
     [segmentJobs, project],
   );
   const takes = segmentJobs.map((job) => job?.promptId ?? "").join(",");
@@ -653,7 +602,7 @@ export function useLongSwap({
   // Conversion keeps the timing, so cutting it by time works the same.
   const wantsVoice = project?.values[VOICE_ON_PARAM] === true;
   const voiceJob = wantsVoice ? runs.voices[0] : undefined;
-  const voiceSound = voiceJob ? soundRef(voiceJob) : null;
+  const voiceSound = refOf(savedSound(voiceJob));
   const sendVoice = useCallback(async (auto: boolean) => {
     if (!project || !voiceWorkflow) return;
     const result = await dispatch(project.id, {
@@ -677,7 +626,7 @@ export function useLongSwap({
     if (result.kind === "uncertain") setError("The new voice may not have reached ComfyUI, which is being asked.");
   }, [project, voiceWorkflow, dispatch, tagFor]);
   const redoVoice = useCallback(async () => {
-    if (project) edit(project.id, (current) => (current.sending?.voice?.stage === "uncertain" ? newAttempt(current, ["voice"]) : current));
+    if (project) edit(project.id, (current) => withoutUncertain(current, ["voice"]));
     await sendVoice(false);
   }, [project, edit, sendVoice]);
   useEffect(() => {
@@ -765,7 +714,7 @@ export function useLongSwap({
     const original = passing || (project.passedThrough?.includes(next) ?? false);
     const fresh = startsFresh(project, next);
     const before = segmentJobs[next - 1];
-    const history = fresh || original ? null : clipRef(before);
+    const history = fresh || original ? null : refOf(savedVideo(before));
     if (!fresh && !original && !history) {
       setError(`Segment ${next} finished without a saved video to carry on from. Press Resume to swap it again.`);
       return;
@@ -779,8 +728,8 @@ export function useLongSwap({
         !current.planning &&
         // The segment this was worked out for, carrying on from the take it was worked out with.
         segmentTag(current.segments, next) === segmentTag(project.segments, next) &&
-        recordedTake(current, next)?.promptId === take?.promptId &&
-        (next === 0 || recordedTake(current, next - 1)?.promptId === before?.promptId),
+        segmentTake(current, next)?.promptId === take?.promptId &&
+        (next === 0 || segmentTake(current, next - 1)?.promptId === before?.promptId),
       claimed: (current) =>
         passing && !current.passedThrough?.includes(next)
           ? { ...current, passedThrough: [...(current.passedThrough ?? []), next] }
@@ -809,9 +758,6 @@ export function useLongSwap({
       setError("The clip's length is not known yet. Wait for its preview to load, then try again.");
       return;
     }
-    // One seed for every segment, fixed now, so a random seed does not give
-    // each segment a different swap.
-    const seed = Number(values.seed);
     const who = String(values.prompt ?? "").trim();
     const character = String(values.character ?? "").trim();
     setError(null);
@@ -823,10 +769,9 @@ export function useLongSwap({
       ledger: 1,
       planning: split || undefined,
       freshEvery: freshEveryOf(values),
-      values: {
-        ...values,
-        seed: Number.isInteger(seed) && seed >= 0 ? seed : Math.floor(Math.random() * 2 ** 31),
-      },
+      // One seed for every segment, fixed now, so a random seed does not give
+      // each segment a different swap.
+      values: { ...values, seed: seedOr(values.seed) },
       modes,
       segments: chainSegments(seconds),
       seconds,
@@ -844,25 +789,20 @@ export function useLongSwap({
   const resume = useCallback(async () => {
     if (!project) return;
     setError(null);
-    const lost = segmentJobs.flatMap((job) => (job && lostTrackOf(job) ? [job.promptId] : []));
-    const answers = lost.length > 0 ? await recheckLost(lost) : {};
-    if (lost.some((id) => !answers?.[id])) {
+    // Not one with no one to swap in it: the chain sends that as the original
+    // footage itself.
+    const again = await failedForGood(
+      segmentJobs.filter((job, index) => !foundNoOne(job) || project.passedThrough?.includes(index)),
+      recheckLost,
+    );
+    if (!again) {
       setError("ComfyUI did not say what became of a segment it may still have, so nothing was sent. Press Resume to ask again.");
       return;
     }
-    const again = new Set(
-      segmentJobs.flatMap((job, index) => {
-        if (!job || !hasFailed(job)) return [];
-        // No one to swap there: the chain sends it as the original footage itself.
-        if (foundNoOne(job) && !project.passedThrough?.includes(index)) return [];
-        const answer = answers?.[job.promptId]?.state;
-        return !lostTrackOf(job) || answer === "unknown" || answer === "error" ? [job.promptId] : [];
-      }),
-    );
     edit(project.id, (current) => {
       // Only those still on the take that failed: another tab may have resumed.
       const units = current.segments.flatMap((_, index) =>
-        again.has(recordedTake(current, index)?.promptId ?? "") ? [sceneUnit(current, index)] : [],
+        again.has(segmentTake(current, index)?.promptId ?? "") ? [sceneUnit(current, index)] : [],
       );
       return { ...resendUncertain(newAttempt(current, units)), paused: false };
     });
@@ -872,17 +812,9 @@ export function useLongSwap({
   const stop = useCallback(async () => {
     if (!project) return;
     const { sending: claims = {} } = get() ?? {};
-    const preparing = Object.keys(claims).filter((unit) => claims[unit].stage === "preparing");
-    edit(project.id, (current) => ({
-      ...withoutClaims(current, preparing.filter((unit) => current.sending?.[unit]?.stage === "preparing")),
-      paused: true,
-    }));
-    const going = [
-      ...Object.values(claims).flatMap((claim) => (claim.stage === "sent" && claim.promptId ? [claim.promptId] : [])),
-      ...segmentJobs.flatMap((job) => (job && (job.phase === "queued" || job.phase === "running") ? [job.promptId] : [])),
-    ];
+    edit(project.id, (current) => ({ ...withoutUnsent(current, Object.keys(claims)), paused: true }));
     let missed = false;
-    for (const promptId of new Set(going)) if (!(await cancel(promptId))) missed = true;
+    for (const promptId of goingRuns(Object.values(claims), segmentJobs)) if (!(await cancel(promptId))) missed = true;
     if (missed) {
       setError("The segment could not be cancelled and may still be rendering. Cancel it from the library to retry.");
     }
@@ -900,7 +832,7 @@ export function useLongSwap({
     }
     const soundtrack = wantsVoice ? voiceSound! : soundtrackOf(project);
     const clips = segmentJobs.map((job, index) => {
-      const file = clipRef(job);
+      const file = refOf(savedVideo(job));
       if (!file) return null;
       const seconds = takeSeconds(job, project, index);
       return soundtrack ? { file, seconds, from: soundFrom(project, index) } : { file, seconds };
@@ -914,7 +846,7 @@ export function useLongSwap({
     try {
       const result = await dispatch(project.id, {
         unit: "join",
-        allow: (current) => !(auto && current.paused) && recordedTakes(current) === takes,
+        allow: (current) => !(auto && current.paused) && segmentTakes(current) === takes,
         // Once per set of takes, whatever comes of it.
         once: (current) => !auto || current.joinTried !== takes,
         claimed: (current) => ({ ...current, joinTried: takes }),
@@ -933,7 +865,7 @@ export function useLongSwap({
   }, [project, stitchWorkflow, segmentJobs, takes, dispatch, tagFor, wantsVoice, voiceSound]);
   /** Asked for by hand, so one ComfyUI never got is no obstacle to another. */
   const join = useCallback(async () => {
-    if (project) edit(project.id, (current) => (current.sending?.join?.stage === "uncertain" ? newAttempt(current, ["join"]) : current));
+    if (project) edit(project.id, (current) => withoutUncertain(current, ["join"]));
     await sendJoin(false);
   }, [project, edit, sendJoin]);
 
@@ -991,10 +923,8 @@ export function useLongSwap({
           };
       // Asked for, so it goes on after a Stop, and one ComfyUI never got may go again.
       edit(project.id, (current) => {
-        const unsure = Object.keys(current.sending ?? {}).filter(
-          (unit) => unit.startsWith("upscale") && current.sending![unit].stage === "uncertain",
-        );
-        return newAttempt({ ...set(current), paused: false }, unsure);
+        const upscales = Object.keys(current.sending ?? {}).filter((unit) => unit.startsWith("upscale"));
+        return withoutUncertain({ ...set(current), paused: false }, upscales);
       });
       setError(null);
       setSending(true);
@@ -1003,9 +933,7 @@ export function useLongSwap({
           const existing = upscaleJobs[index];
           if (!again && existing && !hasFailed(existing)) continue;
           const take = segmentJobs[index]!;
-          const output = take.outputs.find(
-            (file) => (file.type || "output") === "output" && /\.(mp4|webm|mov|mkv)$/i.test(file.filename),
-          );
+          const output = savedVideo(take);
           if (!output) {
             setError(`Segment ${index + 1} has no saved video to upscale.`);
             return;
@@ -1016,7 +944,7 @@ export function useLongSwap({
             allow: (current) =>
               !current.paused &&
               (!again || current.upscalesSince === since) &&
-              recordedTake(current, index)?.promptId === take.promptId,
+              segmentTake(current, index)?.promptId === take.promptId,
             prepare: async (current) => {
               // Into ComfyUI's input folder, where the upscale's loader reads —
               // the same copy the Upscale button makes.
@@ -1075,9 +1003,9 @@ export function useLongSwap({
     }
     const soundtrack = wantsVoice ? voiceSound! : soundtrackOf(project);
     const clips = upscaleJobs.map((job, index) => {
-      const file = soundtrackedRef(job);
+      const file = refOf(savedVideoWithSound(job));
       const take = segmentJobs[index];
-      const sound = clipRef(take);
+      const sound = refOf(savedVideo(take));
       if (!file || !sound) return null;
       // The take's length by time: the upscale has its frames, at whatever rate.
       const seconds = takeSeconds(take, project, index);
@@ -1090,7 +1018,7 @@ export function useLongSwap({
     setError(null);
     const result = await dispatch(project.id, {
       unit: "upscaled-join",
-      allow: (current) => !(auto && current.paused) && recordedTakes(current) === takes,
+      allow: (current) => !(auto && current.paused) && segmentTakes(current) === takes,
       once: (current) => !auto || current.upscaledJoinTried !== upscaleSet,
       claimed: (current) => ({ ...current, upscaledJoinTried: upscaleSet }),
       failed: (current) => ({ ...current, upscaledJoinTried: upscaleSet }),
@@ -1116,9 +1044,7 @@ export function useLongSwap({
 
   const joinUpscaled = useCallback(async () => {
     if (project) {
-      edit(project.id, (current) =>
-        current.sending?.["upscaled-join"]?.stage === "uncertain" ? newAttempt(current, ["upscaled-join"]) : current,
-      );
+      edit(project.id, (current) => withoutUncertain(current, ["upscaled-join"]));
     }
     await sendUpscaledJoin(false);
   }, [project, edit, sendUpscaledJoin]);
@@ -1146,7 +1072,7 @@ export function useLongSwap({
       const facing = { ...base.facing };
       let backImage = base.backImage;
       for (const i of redone) {
-        seeds[i] = Math.floor(Math.random() * 2 ** 31);
+        seeds[i] = randomSeed();
         // Those after the first carry on from it, whatever they were told before.
         delete choices[i];
       }
@@ -1180,14 +1106,11 @@ export function useLongSwap({
       setError(null);
       // What is under way for these is of the attempt being put down.
       const units = redone.map((i) => sceneUnit(base, i));
-      for (const unit of units) {
-        const claim = project.sending?.[unit];
-        if (claim?.stage === "sent" && claim.promptId) void cancel(claim.promptId);
-      }
-      for (const i of redone) {
-        const job = takesOf(base, own, "scene", segmentTag(base.segments, i))[0];
-        if (job && (job.phase === "queued" || job.phase === "running")) void cancel(job.promptId);
-      }
+      const going = goingRuns(
+        units.map((unit) => project.sending?.[unit]),
+        redone.map((i) => takesOf(base, own, "scene", segmentTag(base.segments, i))[0]),
+      );
+      for (const promptId of going) void cancel(promptId);
       edit(project.id, (current) => ({
         // Built on the project as this tab showed it, but for what was sent
         // meanwhile, which is never this tab's to take back.
