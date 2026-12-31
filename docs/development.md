@@ -212,6 +212,12 @@ says how it ended:
 
 A run someone cancelled is never taken for a lost one, so nothing sends it again.
 
+**Nothing replaces a run until that run has ended.** `cancel` answers `accepted`,
+`refused`, `failed`, `pending` or `ended`, and only `ended` says it is over. Redo
+and Re-queue use `endRun`, which waits until it is, and send nothing if it may
+still be going. A clip that finishes while being cancelled is kept. A scene
+someone stopped is not put back after a gateway failure either.
+
 **Progress is an estimate, and the API cannot do better.** A running job in
 ComfyUI's HTTP API reports only its id, status, priority and creation time —
 no step counts and no ETA. Step-level progress exists solely on the WebSocket,
@@ -401,6 +407,12 @@ tab asks `/api/status` about.
 project all change it, so a hand-off that comes back late finds its claim gone
 and sends nothing, and a run accepted late is cancelled rather than attached.
 Clear is the exception for renders: those already sent finish into the library.
+
+**A tab that is behind cannot undo what another knows.** Stop reads what is going
+after it has been stored, and marks a claim still on its way `unwanted`, so
+whichever tab hears it was accepted cancels it. A run known to have arrived
+never goes back to being sent, and tidying up deletes a record only if it is
+still as that tab saw it (`mergeJob` and `applyOp` in `app-store.ts`).
 
 **This is not exactly-once.** The browser chooses the run's id and saves it
 before sending, so a lost answer can be asked about. But ComfyUI does not refuse
@@ -685,8 +697,13 @@ of CI or of `check:release`, which only shows its last result.
 - **It will not start, and stops,** if Plex is streaming, Qwen or another
   program is using the card, a run it did not queue is waiting, or it cannot
   find out. With Plex running, set `PLEX_TOKEN` so it can ask.
+- **ComfyUI is the Python process listening on the port** it says it uses,
+  started by the script it says. Any other program on the card counts as busy,
+  and so do missing counters or over 2 GB of its memory that no program accounts
+  for.
 - **It changes nothing.** It queues its own runs one at a time and cancels only
-  those. It does not unload models, restart ComfyUI or clear a queue.
+  those: by the id ComfyUI gave, or by the client id it sent when no answer came.
+  When it cannot tell, it cancels nothing and says so. It does not unload models, restart ComfyUI or clear a queue.
 - **It costs nothing.** Prompts go as written, so no director runs.
 - **It stops** on running out of memory, after 20 runs, an hour, or 12 minutes
   on one run. `--max-jobs` and `--minutes` change the first two.
