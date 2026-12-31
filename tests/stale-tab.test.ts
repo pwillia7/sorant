@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, test } from "node:test";
 import { useJobs } from "@/hooks/use-jobs";
 import { mergeJob } from "@/lib/app-store";
 import type { Job } from "@/lib/jobs";
-import { REMIX } from "./support/projects";
+import { box, REMIX, seed, usePage } from "./support/projects";
 
 const job = (extra: Record<string, unknown> = {}) => storedJob("x", extra) as unknown as Job;
 const sending = { until: NOW };
@@ -87,6 +87,42 @@ describe("a tab that is behind", () => {
     assert.ok(ids.includes("old-4") && ids.includes("old-3") && ids.includes("new"), ids.join());
     assert.ok(!ids.includes("old-2"), "the rest make way");
   });
+
+  for (const kind of ["remix", "swap", "video"] as const) {
+    for (const when of ["on its way", "accepted"] as const) {
+      test(`${kind}: Stop in a tab that has not heard a part is ${when}: it is cancelled, and no more go`, async () => {
+        const comfy = box();
+        const answer = deferred<void>();
+        comfy.hold.generate = answer.promise;
+        const [a, b] = [await openTab(), await openTab()];
+        await seed(a, kind, 2, 0);
+        await b.refresh();
+        const one = await mount(usePage, a);
+        const two = await mount(usePage, b);
+        // As two last drew it, however late the press is handled.
+        const { video, chain, swap } = two.current;
+        const stop = { remix: chain.stop, swap: swap.stop, video: video.stopAll }[kind];
+        await one.act(() => (kind === "video" ? void one.current.video.renderAll() : undefined));
+        await one.advance(100);
+        if (when === "accepted") await one.act(() => answer.resolve());
+        await one.advance(100);
+        await two.act(() => void stop());
+        await one.act(() => answer.resolve());
+        for (let i = 0; i < 8; i += 1) {
+          await one.advance(1000);
+          await two.act(() => undefined);
+        }
+        const sent = comfy.sent.map((run) => run.id);
+        assert.ok(sent.length >= 1 && sent.length <= 2, String(sent.length));
+        for (const id of sent) assert.equal((comfy.states.get(id) as { interrupted?: boolean }).interrupted, true);
+        const before = comfy.posts();
+        await one.advance(30_000);
+        assert.equal(comfy.posts(), before);
+        await one.unmount();
+        await two.unmount();
+      });
+    }
+  }
 
   test("two pages: one sends, the other is behind and presses Cancel; the run is stopped, and stays in both", async () => {
     const answer = deferred<void>();

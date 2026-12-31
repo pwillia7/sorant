@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { cancelMissed, type JobsController } from "@/hooks/use-jobs";
+import type { JobsController } from "@/hooks/use-jobs";
 import { UnsavedError, useProject, type ProjectRun } from "@/hooks/use-project";
 import { isSilentClip } from "@/lib/audio-track";
 import type { ProjectSlot } from "@/lib/app-store";
@@ -9,7 +9,7 @@ import { api } from "@/lib/client";
 import { loaderName, measuredSeconds, savedVideo } from "@/lib/job-outputs";
 import type { Job, JobOutput, MusicVideoPart, MusicVideoTag } from "@/lib/jobs";
 import {
-  failedForGood, goingRuns, newAttempt, recordedTake, resendUncertain, takesOf, unitKey, unitState, unmoved, withoutUncertain, withoutUnsent,
+  failedForGood, goingRuns, newAttempt, recordedTake, resendUncertain, takesOf, unitKey, unitState, unmoved, withoutUncertain,
   type ProjectLedger, type UnitState,
 } from "@/lib/project-ledger";
 import type { RunModes } from "@/lib/workflows/modes";
@@ -137,7 +137,7 @@ export function useClipChain({
   jobs: JobsController;
   storageKey?: ProjectSlot;
 }): ClipChainController {
-  const { project, own, get, replace, edit, dispatch } = useProject<ClipChainProject>({ slot: storageKey, jobs });
+  const { project, own, get, replace, edit, dispatch, halt } = useProject<ClipChainProject>({ slot: storageKey, jobs });
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const chain = workflow?.chain;
@@ -336,7 +336,7 @@ export function useClipChain({
    * Un-pause, and send every failed window again. One ComfyUI lost touch with
    * is asked about first: it may still be rendering, or be done.
    */
-  const { recheckLost, cancel, endRun } = jobs;
+  const { recheckLost, endRun } = jobs;
   const resume = useCallback(async () => {
     if (!project) return;
     setError(null);
@@ -357,14 +357,16 @@ export function useClipChain({
   /** Cancel every window still queued, running or on its way, and send no more until Resume. */
   const stop = useCallback(async () => {
     if (!project) return;
-    const { sending: claims = {} } = get() ?? {};
-    edit(project.id, (current) => ({ ...withoutUnsent(current, Object.keys(claims)), paused: true, stops: (current.stops ?? 0) + 1 }));
-    let missed = 0;
-    for (const promptId of goingRuns(Object.values(claims), windowJobs)) if (cancelMissed(await cancel(promptId))) missed += 1;
+    const missed = await halt(
+      project.id,
+      () => true,
+      (current) => ({ ...current, paused: true, stops: (current.stops ?? 0) + 1 }),
+      (current, own) => current.windows.map((_, index) => takesOf(current, own, "scene", index)[0]),
+    );
     if (missed > 0) {
       setError(`${missed} part${missed === 1 ? "" : "s"} could not be cancelled and may still be rendering. Cancel from the library to retry.`);
     }
-  }, [project, windowJobs, cancel, edit, get]);
+  }, [project, halt]);
 
   // A continuous window's takes after it were made from the take being
   // replaced, so they go too, and follow it again in order.

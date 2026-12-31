@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { cancelMissed, type JobsController } from "@/hooks/use-jobs";
+import type { JobsController } from "@/hooks/use-jobs";
 import { UnsavedError, useProject, type Dispatched, type ProjectRun } from "@/hooks/use-project";
 import type { ProjectSlot } from "@/lib/app-store";
 import { api, ApiError, getToken } from "@/lib/client";
@@ -71,7 +71,7 @@ import {
 } from "@/lib/music-video/scenes";
 import { findVocals } from "@/lib/music-video/vocals";
 import {
-  goingRuns, hasFailed, jobOfRun, newAttempt, unitKey, withoutClaims, withoutUncertain, withoutUnsent, type Claim,
+  goingRuns, hasFailed, jobOfRun, newAttempt, unitKey, withoutClaims, withoutUncertain, type Claim,
 } from "@/lib/project-ledger";
 import { FPS } from "@/lib/workflows/minimax-common";
 import type { RunModes } from "@/lib/workflows/modes";
@@ -426,7 +426,7 @@ export function useMusicVideo({
   jobs,
   online,
 }: Options): MusicVideoController {
-  const { project, own, get, edit, commit, dispatch } = useProject<MusicVideoProject>({
+  const { project, own, get, edit, commit, dispatch, halt } = useProject<MusicVideoProject>({
     slot: STORAGE_KEYS[kind],
     jobs,
     link: linkRun,
@@ -1507,25 +1507,23 @@ export function useMusicVideo({
         if (stopping.has(index - 1) && carriesOn(current, index)) stopping.add(index);
       });
       const units = [...stopping].map((index) => unitKey("scene", index));
-      const claims = get()?.sending ?? {};
-      edit(current.id, (now) => ({
-        ...withoutUnsent(now, units),
-        ...(all ? { stops: (now.stops ?? 0) + 1 } : {}),
-        scenes: now.scenes.map((scene, i) => (stopping.has(i) ? { ...scene, waiting: undefined, stopped: true } : scene)),
-      }));
-      const going = goingRuns(
-        units.map((unit) => claims[unit]),
-        [...stopping].map((index) => jobNow(current.scenes[index]?.promptId)),
+      const missed = await halt(
+        current.id,
+        (unit) => units.includes(unit),
+        (now) => ({
+          ...now,
+          ...(all ? { stops: (now.stops ?? 0) + 1 } : {}),
+          scenes: now.scenes.map((scene, i) => (stopping.has(i) ? { ...scene, waiting: undefined, stopped: true } : scene)),
+        }),
+        (now) => [...stopping].map((index) => jobNow(now.scenes[index]?.promptId)),
       );
-      const outcomes = await Promise.all(going.map((promptId) => cancel(promptId)));
-      const missed = outcomes.filter(cancelMissed).length;
       if (missed > 0) {
         setError(
           `${missed} scene${missed === 1 ? "" : "s"} could not be cancelled and may still be rendering. Stop again to retry.`,
         );
       }
     },
-    [jobNow, cancel, edit, get],
+    [jobNow, halt],
   );
 
   const stopAll = useCallback(async () => {

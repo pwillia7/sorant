@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { JobsController } from "@/hooks/use-jobs";
+import { cancelMissed, type JobsController } from "@/hooks/use-jobs";
 import type { ProjectSlot } from "@/lib/app-store";
 import type { Job, MusicVideoTag } from "@/lib/jobs";
 import {
-  attemptOf, CLAIM_LEASE_MS, CLAIM_RENEW_MS, projectJobs, recordRuns, runRecord, SENT_LEASE_MS, withoutClaims,
+  attemptOf, CLAIM_LEASE_MS, CLAIM_RENEW_MS, goingRuns, projectJobs, recordRuns, runRecord, SENT_LEASE_MS, withoutClaims, withoutUnsent,
   type Claim, type ProjectLedger,
 } from "@/lib/project-ledger";
 import type { ParamValue, WorkflowSummary } from "@/lib/workflows/types";
@@ -115,6 +115,14 @@ export function useProject<P extends ProjectLedger>({
     [store, slot],
   );
 
+  /** Unless it has been asked for already, as it is when this tab knew of the run. */
+  const cancelOnce = useCallback(
+    (promptId: string) => {
+      if (!store.getJobs().find((job) => job.promptId === promptId)?.cancelRequest) void cancel(promptId);
+    },
+    [store, cancel],
+  );
+
   const accept = useCallback(
     (current: P, unit: string, claimId: string, job: Job): P => {
       const claim = current.sending?.[unit];
@@ -198,7 +206,14 @@ export function useProject<P extends ProjectLedger>({
         }
 
         const job = store.getJobs().find((candidate) => candidate.promptId === sent.promptId);
-        if (job) await commit(projectId, (current) => accept(current, unit, promptId, job));
+        let unwanted = false;
+        if (job) {
+          await commit(projectId, (current) => {
+            unwanted = mine(current) && current.sending?.[unit]?.unwanted === true;
+            return accept(current, unit, promptId, job);
+          });
+        }
+        if (unwanted) cancelOnce(sent.promptId);
         const after = get();
         if (after?.id === projectId && !after.runs?.[sent.promptId]) {
           // Accepted for an attempt that has been replaced since. Nothing will
@@ -221,7 +236,44 @@ export function useProject<P extends ProjectLedger>({
         working.current.delete(promptId);
       }
     },
-    [store, get, edit, commit, accept, send, cancel],
+    [store, get, edit, commit, accept, send, cancel, cancelOnce],
+  );
+
+  /**
+   * Stop some units: those not sent yet are let go, and the rest cancelled.
+   * What is going is read once the stop is stored, since this tab may not have
+   * heard what another has sent. Resolves to how many could not be cancelled.
+   */
+  const halt = useCallback(
+    async (
+      projectId: string,
+      wants: (unit: string) => boolean,
+      change: (project: P) => P,
+      /** The takes in use of what is stopped. */
+      takes: (project: P, own: Job[]) => Array<Job | undefined>,
+    ): Promise<number> => {
+      await store.commitProject(
+        slot,
+        (stored) => {
+          if (stored?.id !== projectId) return stored;
+          const units = Object.keys(stored.sending ?? {}).filter(wants);
+          const current = withoutUnsent(stored as P, units);
+          const sending = Object.entries(current.sending ?? {}).map(([unit, claim]) =>
+            [unit, units.includes(unit) ? { ...claim, unwanted: true } : claim]);
+          return change(sending.length > 0 ? { ...current, sending: Object.fromEntries(sending) } : current);
+        },
+        true,
+      );
+      const after = get();
+      if (after?.id !== projectId) return 0;
+      const jobsNow = store.getJobs();
+      // A claim whose run this tab has not heard of is cancelled as it is accepted.
+      const claims = Object.entries(after.sending ?? {}).flatMap(([unit, claim]) =>
+        wants(unit) && jobsNow.some((job) => job.promptId === claim.promptId) ? [claim] : []);
+      const outcomes = await Promise.all(goingRuns(claims, takes(after, projectJobs(after, jobsNow))).map(cancel));
+      return outcomes.filter(cancelMissed).length;
+    },
+    [store, slot, get, cancel],
   );
 
   // Every run of the project, and the project's record of them kept current.
@@ -250,13 +302,14 @@ export function useProject<P extends ProjectLedger>({
       const settle = (change: (current: P) => P) =>
         edit(project.id, (current) => {
           const now = current.sending?.[unit];
-          return now?.promptId === promptId && now.stage === claim.stage && now.at === claim.at ? change(current) : current;
+          return now?.promptId === promptId && now.stage === claim.stage && now.at === claim.at && now.unwanted === claim.unwanted ? change(current) : current;
         });
       if (claim.stage === "preparing") {
         // It says itself that nothing was sent.
         if (age > CLAIM_LEASE_MS) settle((current) => withoutClaims(current, [unit]));
       } else if (job && !job.sending) {
         settle((current) => accept(current, unit, promptId, job));
+        if (claim.unwanted) cancelOnce(promptId);
       } else if (job?.sending?.absent || (!job && age > SENT_LEASE_MS)) {
         // Asked for again while this was open: now that the answer is no, it may go.
         settle((current) =>
@@ -269,7 +322,7 @@ export function useProject<P extends ProjectLedger>({
         );
       }
     }
-  }, [project, tracked, tick, edit, accept]);
+  }, [project, tracked, tick, edit, accept, cancelOnce]);
 
-  return { project, own, get, replace, edit, commit, dispatch };
+  return { project, own, get, replace, edit, commit, dispatch, halt };
 }

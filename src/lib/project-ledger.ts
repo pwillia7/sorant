@@ -57,6 +57,8 @@ export interface Claim {
   note?: Record<string, unknown>;
   /** Someone asked for it to be sent again, if ComfyUI turns out not to have it. */
   resend?: boolean;
+  /** Stopped while on its way: whoever hears it was accepted cancels it. */
+  unwanted?: boolean;
 }
 
 /**

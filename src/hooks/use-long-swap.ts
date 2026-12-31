@@ -1,14 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { cancelMissed, type JobsController } from "@/hooks/use-jobs";
+import type { JobsController } from "@/hooks/use-jobs";
 import { UnsavedError, useProject, type ProjectRun } from "@/hooks/use-project";
 import { api, ApiError, withToken } from "@/lib/client";
 import { isSilentClip } from "@/lib/audio-track";
 import { loaderName, measuredSeconds, savedSound, savedVideo, savedVideoWithSound } from "@/lib/job-outputs";
 import type { Job, JobOutput, MusicVideoPart, MusicVideoTag } from "@/lib/jobs";
 import {
-  failedForGood, goingRuns, hasFailed, newAttempt, recordedTake, resendUncertain, takesOf, unitKey, unitState, unmoved, withoutUncertain, withoutUnsent,
+  failedForGood, goingRuns, hasFailed, newAttempt, recordedTake, resendUncertain, takesOf, unitKey, unitState, unmoved, withoutUncertain,
   type ProjectLedger, type UnitState,
 } from "@/lib/project-ledger";
 import type { RunModes } from "@/lib/workflows/modes";
@@ -558,7 +558,7 @@ export function useLongSwap({
   upscaleWorkflow: WorkflowSummary | undefined;
   jobs: JobsController;
 }): LongSwapController {
-  const { project, own, get, replace, edit, dispatch } = useProject<LongSwapProject>({ slot: STORAGE_KEY, jobs, link: linkRun });
+  const { project, own, get, replace, edit, dispatch, halt } = useProject<LongSwapProject>({ slot: STORAGE_KEY, jobs, link: linkRun });
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -785,7 +785,7 @@ export function useLongSwap({
    * turn. One ComfyUI lost touch with is asked about first: it may still be
    * rendering, or be done.
    */
-  const { recheckLost, cancel, endRun } = jobs;
+  const { recheckLost, endRun } = jobs;
   const resume = useCallback(async () => {
     if (!project) return;
     setError(null);
@@ -811,14 +811,16 @@ export function useLongSwap({
   /** Cancel what is queued, running or on its way, and send no more until Resume. */
   const stop = useCallback(async () => {
     if (!project) return;
-    const { sending: claims = {} } = get() ?? {};
-    edit(project.id, (current) => ({ ...withoutUnsent(current, Object.keys(claims)), paused: true, stops: (current.stops ?? 0) + 1 }));
-    let missed = false;
-    for (const promptId of goingRuns(Object.values(claims), segmentJobs)) if (cancelMissed(await cancel(promptId))) missed = true;
-    if (missed) {
+    const missed = await halt(
+      project.id,
+      () => true,
+      (current) => ({ ...current, paused: true, stops: (current.stops ?? 0) + 1 }),
+      (current, own) => current.segments.map((_, index) => takesOf(current, own, "scene", segmentTag(current.segments, index))[0]),
+    );
+    if (missed > 0) {
       setError("The segment could not be cancelled and may still be rendering. Cancel it from the library to retry.");
     }
-  }, [project, segmentJobs, cancel, edit, get]);
+  }, [project, halt]);
 
   const sendJoin = useCallback(async (auto: boolean) => {
     if (!project) return;
