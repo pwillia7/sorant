@@ -1,7 +1,7 @@
 /** Going back to the version before IndexedDB, and forward again, without losing anything. */
 import { mount, NOW, openTab, restoreClock, storedJob, useFakeClock, type Tab } from "./support/hooks";
 import assert from "node:assert/strict";
-import { afterEach, beforeEach, describe, test } from "node:test";
+import { afterEach, beforeEach, describe, mock, test } from "node:test";
 import { PROJECT_SLOTS } from "@/lib/app-store";
 import type { Job } from "@/lib/jobs";
 import { sameData } from "@/lib/project-ledger";
@@ -202,5 +202,84 @@ describe("rolling back", () => {
     await page.advance(10_000);
     assert.equal(comfy.posts(), 0, "nothing renders on the strength of a backup");
     await page.unmount();
+  });
+
+  /** The project's own part that never reached ComfyUI, which is on record until the project lets go of it. */
+  const absent = (id = "never") =>
+    storedJob(id, { sending: { until: NOW - 1, absent: true }, musicVideo: { projectId: "p", part: "scene", scene: 2, kind: "remix" } }) as never;
+
+  test("one that never arrived is left out, and is not taken for history cut short", async () => {
+    const tab = await lived(3);
+    tab.updateJobs((jobs) => [absent(), ...jobs]);
+    await tab.saved();
+    const was = everything(tab);
+    assert.ok(was.jobs.never);
+    assert.match(await tab.rollBack(), /Wrote 5 jobs and 2 projects.* 1 never reached ComfyUI/);
+    assert.ok(!localStorage.getItem("sorant-jobs")!.includes("never"));
+    assert.ok(sameData(everything(await openTab()), was), "and it is here again coming forward");
+  });
+
+  test("a history really over the limit is refused with ones that never arrived in it, counting only runs", async () => {
+    const tab = await lived(3);
+    tab.updateJobs((jobs) => [absent(), absent("never-2"), ...jobs]);
+    tab.updateJobs((jobs) => jobs.map((job) => (job.promptId === "take-0" ? { ...job, prompt: "x".repeat(2_100_000) } : job)));
+    await tab.saved();
+    await assert.rejects(tab.rollBack(), /would drop \d of 5 runs/);
+    assert.equal(localStorage.getItem("sorant-jobs"), null);
+  });
+
+  test("one still being sent is waited for, whatever else never arrived", async () => {
+    const tab = await lived(3);
+    tab.updateJobs((jobs) => [absent(), storedJob("sent", { sending: { until: NOW + 1000 } }) as never, ...jobs]);
+    await tab.saved();
+    await assert.rejects(tab.rollBack(), /still being sent/);
+  });
+
+  /** A tab whose disk takes no more writes to one store until told. */
+  function full(tab: Tab, store: "jobs" | "projects") {
+    const db = (tab as unknown as { db: IDBDatabase }).db;
+    const transaction = db.transaction.bind(db);
+    db.transaction = ((names: string | string[], mode?: IDBTransactionMode) => {
+      if (mode === "readwrite" && names === store) throw new DOMException("full", "QuotaExceededError");
+      return transaction(names, mode);
+    }) as never;
+    return () => void (db.transaction = transaction);
+  }
+  const star = (tab: Tab) => tab.updateJobs((jobs) => jobs.map((job) => (job.promptId === "run-0" ? { ...job, favorite: true } : job)));
+  const retitle = (tab: Tab) => tab.updateProject(slotOf("remix"), (project) => ({ ...project!, title: "changed" }) as never);
+  const read = (text: string) => JSON.parse(text) as { jobs: Job[]; projects: Record<string, { title?: string }> };
+
+  for (const [store, change, has] of [
+    ["jobs", star, (text: string) => read(text).jobs.find((job) => job.promptId === "run-0")?.favorite === true],
+    ["projects", retitle, (text: string) => read(text).projects[slotOf("remix")].title === "changed"],
+  ] as const) {
+    test(`no backup is made without a change to the ${store} that could not be saved`, async () => {
+      const tab = await lived(3);
+      const free = full(tab, store);
+      change(tab);
+      await assert.rejects(tab.backUp(), /Not backed up.*again/);
+      await assert.rejects(tab.backUp(), /Not backed up/, "nor the second time");
+      free();
+      // Its own retry, a few seconds on.
+      mock.timers.tick(6000);
+      assert.ok(has((await tab.backUp()).text));
+    });
+
+    test(`a change to the ${store} still being saved is waited for, and in the backup`, async () => {
+      const tab = await lived(3);
+      change(tab);
+      assert.ok(has((await tab.backUp()).text));
+    });
+  }
+
+  test("with nowhere to save, a backup has what the tab has", async () => {
+    box();
+    const tab = await openTab(null as never);
+    assert.match(tab.getProblem() ?? "", /not letting/);
+    await seed(tab, "remix", 3, 2);
+    retitle(tab);
+    const { text, jobs, projects } = await tab.backUp();
+    assert.deepEqual([jobs, projects], [2, 1]);
+    assert.equal(read(text).projects[slotOf("remix")].title, "changed");
   });
 });

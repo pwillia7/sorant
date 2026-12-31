@@ -108,9 +108,10 @@ export function cannotGoBack({ jobs, projects }: StorageBackup): string | null {
   if (sending) {
     return "Something is still being sent to ComfyUI, and the earlier version could send it twice. Wait two minutes with this tab open, or stop it, and try again.";
   }
-  const over = jobs.length - trimToBudget(legacyJobs(jobs)).length;
+  const old = legacyJobs(jobs);
+  const over = old.length - trimToBudget(old).length;
   if (over > 0) {
-    return `The earlier version keeps about 2 MB of history, and would drop ${over} of ${jobs.length} runs as it opened. Clear what you do not need from the library, or start over a finished project, and try again.`;
+    return `The earlier version keeps about 2 MB of history, and would drop ${over} of ${old.length} runs as it opened. Clear what you do not need from the library, or start over a finished project, and try again.`;
   }
   return null;
 }

@@ -64,6 +64,23 @@ describe("a replacement", () => {
       await page.unmount();
     });
 
+    test(`${kind}: an accepted cancel nothing more is heard of sends none, says so, and can be asked again`, async () => {
+      const { comfy, page, old, again, error, phase } = await rendering(kind);
+      comfy.refuse.cancel = () => ({ cancelled: true });
+      comfy.silent.add(old);
+      await again();
+      await page.advance(96_000);
+      assert.equal(comfy.posts(), 1);
+      assert.equal(phase(), "running");
+      assert.match(error(), /could not be cancelled.*Try again/);
+      comfy.silent.clear();
+      comfy.refuse.cancel = undefined;
+      await again();
+      await page.advance(5000);
+      assert.equal(comfy.posts(), 2);
+      await page.unmount();
+    });
+
     test(`${kind}: Stop while waiting for that sends none`, async () => {
       const { comfy, page, old, again, stop } = await rendering(kind);
       comfy.refuse.cancel = () => ({ cancelled: true });

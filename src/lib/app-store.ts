@@ -681,7 +681,8 @@ export class AppStore {
   private async allSaved(): Promise<boolean> {
     if (!(await this.saved())) return false;
     await this.queue;
-    return [...this.unsavedProjects.values()].every((fns) => fns.length === 0);
+    // Jobs again: storing a project can let go of some, and others may have moved on.
+    return this.unsavedJobs.length === 0 && [...this.unsavedProjects.values()].every((fns) => fns.length === 0);
   }
 
   /**
@@ -743,9 +744,11 @@ export class AppStore {
     ].filter(Boolean).join(" ");
   }
 
-  /** Everything stored, as text for a file. */
+  /** Everything stored, as text for a file. Refused while a change is not stored, as the file would be without it. */
   async backUp(): Promise<{ text: string; jobs: number; projects: number }> {
-    await this.saved();
+    if (!(await this.allSaved())) {
+      throw new Error(`Not backed up: the file would be missing a change. ${this.problem ?? "It is still being saved."} Then run backUp() again.`);
+    }
     const all = await this.stored();
     const before = this.db
       ? ((await asked(this.db.transaction("meta", "readonly").objectStore("meta").get("before-rollback"))) as BeforeRollBack | undefined)

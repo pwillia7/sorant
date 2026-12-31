@@ -29,6 +29,8 @@ export function box() {
   const next: Array<"refuse" | "lose answer" | "never arrives"> = [];
   /** Answers a cancel instead of stopping the run. */
   const refuse: { cancel?: (id: string) => unknown } = {};
+  /** Runs the status route leaves out of its answers. */
+  const silent = new Set<string>();
   const accept = (body: Record<string, unknown>) => {
     const id = String(body.promptId);
     sent.push({ id, workflow: String(body.workflowId), body });
@@ -48,7 +50,7 @@ export function box() {
       if (how === "lose answer") return failure(504, "Timed out.");
       return { promptId, resolved: {}, estimatedSeconds: null };
     },
-    "/api/status": (url) => answerAll(url, (id) => states.get(id) ?? { state: "unknown" }),
+    "/api/status": (url) => answerAll(url, (id) => (silent.has(id) ? undefined : states.get(id) ?? { state: "unknown" })),
     "/api/remix": async () => {
       if (hold.remix) await hold.remix;
       return { ref: "copied.mp4", tail: "tail.latent" };
@@ -69,6 +71,7 @@ export function box() {
     hold,
     next,
     refuse,
+    silent,
     accept,
     finish: (id: string) => void states.set(id, done(`${id}.mp4`)),
     finishAll: () => {

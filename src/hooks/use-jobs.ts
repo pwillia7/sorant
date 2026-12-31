@@ -61,6 +61,8 @@ const CANCEL_TIMEOUT_MS = 35_000;
  * offered again. ComfyUI only stops between steps, and one can take a minute.
  */
 const CANCEL_SETTLE_MS = 90_000;
+/** The same where no status says how the run is doing. Longer, so that one that does goes first. */
+const END_TIMEOUT_MS = CANCEL_SETTLE_MS + 5000;
 
 /** How long a request to queue a run may still be on its way: longer than /api/generate is allowed to run. */
 const SEND_LEASE_MS = 90_000;
@@ -587,30 +589,63 @@ export function useJobs(store: AppStore = appStore()): JobsController {
   }, [store, setJobs]);
 
   const endRun = useCallback(async (promptId: string): Promise<boolean> => {
+    const find = () => store.getJobs().find((candidate) => candidate.promptId === promptId);
     // Undefined while it cannot be said. What moves it is the poll loop, which
     // gives up on a cancel that stops nothing: see CANCEL_SETTLE_MS.
     const ended = (): boolean | undefined => {
-      const job = store.getJobs().find((candidate) => candidate.promptId === promptId);
+      const job = find();
       if (!job) return true;
       if (job.sending) return job.sending.absent ? true : undefined;
       if (!isActive(job)) return !lostTrackOf(job);
       return job.cancelRequest?.state === "failed" ? false : undefined;
     };
-    const known = store.getJobs().some((job) => job.promptId === promptId);
+    const known = find() !== undefined;
     const outcome = await cancel(promptId);
     if (!known) return outcome === "ended";
+    const from = Date.now();
     return new Promise((resolve) => {
       let leave = () => {};
-      const look = () => {
-        const answer = ended();
-        if (answer === undefined) return;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const settle = (answer: boolean) => {
         leave();
+        clearTimeout(timer);
         resolve(answer);
       };
+      const look = () => {
+        const answer = ended();
+        if (answer !== undefined) settle(answer);
+      };
+      // The poll loop hears nothing of a run its answers leave out, nor
+      // anything once it has stopped. Counted from the latest cancel, or from
+      // when a run still being sent must have arrived.
+      const expire = () => {
+        const job = find();
+        const left = Math.max(from, job?.cancelRequest?.at ?? job?.sending?.until ?? 0) + END_TIMEOUT_MS - Date.now();
+        if (left > 0) {
+          timer = setTimeout(expire, left);
+          return;
+        }
+        settle(false);
+        setJobs((previous) =>
+          previous.map((one) =>
+            one.promptId === promptId && one.cancelRequest
+              ? {
+                  ...one,
+                  cancelRequest: {
+                    state: "failed",
+                    at: Date.now(),
+                    error: "ComfyUI took the cancel but has not said whether this stopped. You can ask again.",
+                  },
+                }
+              : one,
+          ),
+        );
+      };
       leave = store.subscribe(look);
+      expire();
       look();
     });
-  }, [store, cancel]);
+  }, [store, setJobs, cancel]);
 
   /** A run that was on its way is in ComfyUI's hands: into the library, or stopped if nobody wants it now. */
   const arrived = useCallback(

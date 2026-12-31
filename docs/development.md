@@ -209,6 +209,7 @@ says how it ended:
 | Finished first | Done, with its result |
 | The cancel failed, timed out, or found nothing to stop | Still followed, with the reason and Cancel offered again |
 | Accepted, but still going after 90 seconds | The same |
+| Accepted, and no status says how it is doing for 95 seconds, with a Redo waiting | The same, and the Redo sends nothing |
 
 A run someone cancelled is never taken for a lost one, so nothing sends it again.
 
@@ -450,7 +451,8 @@ the older version:
 
 1. Close every tab of the app but one, and let anything being sent settle.
 2. In that tab's console, run `await sorantStorage.backUp()`. It downloads a
-   file with everything in it: every run, project, star and lineage.
+   file with everything in it: every run, project, star and lineage. It makes
+   no file while a change could not be saved, and says what to do about it.
 3. Run `await sorantStorage.rollBack()`. It writes everything or nothing, reads
    it back, and says how many runs and projects are there. Chains come back
    paused, since that version sends any part it finds no job for: check the
