@@ -224,7 +224,6 @@ export interface MusicVideoTag {
 export type MusicVideoPart = "plan" | "scene" | "join" | "upscale" | "upscaled-join" | "voice";
 
 /** Where versions before IndexedDB kept the history. See app-store.ts. */
-const LEGACY_KEY = "sorant-jobs";
 
 /**
  * How much the library may take, in characters of JSON.
@@ -616,21 +615,6 @@ export function trimToBudget(
   }
 
   return ordered.filter((job) => keep.has(job.promptId));
-}
-
-/** Write the history back to localStorage, for going back a version. */
-export function writeLegacyJobs(jobs: Job[], needed: (job: Job) => boolean): void {
-  // Halving rather than giving up on the first refusal: the budget above is
-  // this app's own share, but the quota is the origin's.
-  for (const budget of [MAX_HISTORY_CHARS, MAX_HISTORY_CHARS / 4, 50_000]) {
-    try {
-      localStorage.setItem(LEGACY_KEY, JSON.stringify(trimToBudget(jobs, budget, needed)));
-      return;
-    } catch {
-      // Try again with less.
-    }
-  }
-  throw new Error("localStorage would not take the history.");
 }
 
 /** Newest first, which is the order the history list wants. */

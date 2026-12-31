@@ -1,10 +1,13 @@
 "use client";
 
 import {
-  expireStale, isActive, isFavorite, lostTrackOf, parseStoredJobs, sortJobs, trimToBudget, writeLegacyJobs, type Job,
+  expireStale, isActive, isFavorite, lostTrackOf, parseStoredJobs, sortJobs, trimToBudget, type Job,
 } from "@/lib/jobs";
-import { sameData, takesOf, unitKey, upgradeProject, type ProjectLedger } from "@/lib/project-ledger";
+import { sameData, upgradeProject, type ProjectLedger } from "@/lib/project-ledger";
 import { newId } from "@/lib/new-id";
+import {
+  cannotGoBack, heldProject, legacyTexts, makeBackup, readBackup, stillGoing, writeTexts, type StorageBackup,
+} from "@/lib/storage-backup";
 
 /**
  * Where the history and the projects are kept: IndexedDB, one record each.
@@ -51,6 +54,8 @@ type JobOp =
 type ProjectFn = (project: ProjectLedger | null) => ProjectLedger | null;
 interface ProjectRow { slot: ProjectSlot; project: ProjectLedger | null }
 interface Imported { key: "imported"; jobs: string[]; projects: string[]; rolledBack?: boolean }
+/** Kept by a rollback: everything as it was, and what was written for the version before. */
+interface BeforeRollBack { key: "before-rollback"; backup: StorageBackup; wrote: Record<string, string | null> }
 interface Backup { key: string; at: number; raw: Record<string, string> }
 
 /** What tells other tabs which records to read again. */
@@ -109,6 +114,18 @@ function changedFields(before: Job, after: Job): Partial<Job> | null {
   }
   return Object.keys(fields).length > 0 ? (fields as Partial<Job>) : null;
 }
+
+const byId = (rows: Iterable<readonly [string, ProjectLedger | null]>): Record<string, ProjectLedger> =>
+  Object.fromEntries([...rows].flatMap(([slot, project]) => (project ? [[slot, project]] : [])));
+
+/** Whether a history can be read at all, as opposed to having nothing in it. */
+const isList = (raw: string | undefined): boolean => {
+  try {
+    return Array.isArray(JSON.parse(raw ?? ""));
+  } catch {
+    return false;
+  }
+};
 
 const asked = <T>(request: IDBRequest<T>) =>
   new Promise<T>((resolve, reject) => {
@@ -524,10 +541,10 @@ export class AppStore {
     return raw;
   }
 
-  private static read(raw: Record<string, string>, hold = false) {
+  private static read(raw: Record<string, string>, hold = false, slots: readonly ProjectSlot[] = PROJECT_SLOTS) {
     let jobs = parseStoredJobs(raw[JOBS_KEY]);
     const projects = new Map<ProjectSlot, ProjectLedger>();
-    for (const slot of PROJECT_SLOTS) {
+    for (const slot of slots) {
       try {
         const old = JSON.parse(raw[slot] ?? "null") as (ProjectLedger & Record<string, unknown>) | null;
         // A swap from the earlier, unchained form has `slices`, not segments.
@@ -557,28 +574,42 @@ export class AppStore {
     for (let round = 0; round < 3; round += 1) {
       const raw = AppStore.legacy();
       if (Object.keys(raw).length === 0) return;
-      const { jobs, projects } = AppStore.read(raw);
 
       const tx = db.transaction([...STORES], "readwrite");
       const done = finished(tx);
       done.catch(() => undefined);
       const meta = tx.objectStore("meta");
-      const [listed, storedJobs, rows, keys] = await Promise.all([
+      const [listed, before, storedJobs, rows, keys] = await Promise.all([
         asked(meta.get("imported")) as Promise<Imported | undefined>,
+        asked(meta.get("before-rollback")) as Promise<BeforeRollBack | undefined>,
         asked(tx.objectStore("jobs").getAll()) as Promise<Job[]>,
         asked(tx.objectStore("projects").getAll()) as Promise<ProjectRow[]>,
         asked(meta.getAllKeys()) as Promise<string[]>,
       ]);
-      // After a rollback the old version's word is the newer one.
-      const over = listed?.rolledBack === true;
+      // After a rollback the old version's word is the newer one, where it has
+      // said anything: what still reads as it was written stands as it is here.
+      const wrote = listed?.rolledBack ? before?.wrote : undefined;
+      const over = wrote !== undefined;
+      const { jobs, projects } = AppStore.read(raw, false, over ? PROJECT_SLOTS.filter((slot) => raw[slot] !== wrote[slot]) : undefined);
       const seen = { jobs: new Set(listed?.jobs), projects: new Set(listed?.projects) };
       const held = new Set(storedJobs.map((job) => job.promptId));
       const taken = new Set(rows.flatMap((row) => (row.project ? [row.slot] : [])));
-      const newJobs = jobs.filter((job) => over || !(held.has(job.promptId) || seen.jobs.has(job.promptId)));
+      let newJobs = jobs.filter((job) => !(held.has(job.promptId) || seen.jobs.has(job.promptId)));
       const newProjects = [...projects].filter(([slot, project]) => over || !(taken.has(slot) || seen.projects.has(project.id)));
       if (over) {
-        tx.objectStore("jobs").clear();
-        tx.objectStore("projects").clear();
+        const given = new Map(parseStoredJobs(wrote[JOBS_KEY]).map((job) => [job.promptId, job]));
+        // Gone or cut short is not the old version clearing its history.
+        if (raw[JOBS_KEY] === wrote[JOBS_KEY] || !isList(raw[JOBS_KEY])) newJobs = [];
+        else {
+          const kept = new Set(jobs.map((job) => job.promptId));
+          for (const id of held) if (given.has(id) && !kept.has(id)) tx.objectStore("jobs").delete(id);
+          newJobs = jobs.flatMap((job) => {
+            if (held.has(job.promptId) && sameData(job, given.get(job.promptId))) return [];
+            const removed = storedJobs.find((one) => one.promptId === job.promptId)?.removed;
+            return [removed && !isFavorite(job) ? { ...job, removed } : job];
+          });
+        }
+        for (const slot of taken) if (wrote[slot] && raw[slot] === undefined) tx.objectStore("projects").put({ slot, project: null } satisfies ProjectRow);
       }
       for (const job of newJobs) tx.objectStore("jobs").put(job);
       for (const [slot, project] of newProjects) tx.objectStore("projects").put({ slot, project } satisfies ProjectRow);
@@ -634,56 +665,127 @@ export class AppStore {
     }
   }
 
+  /** Everything as it is stored, by one reading of the database. */
+  private async stored(): Promise<StorageBackup> {
+    if (!this.db) return makeBackup(this.jobs, byId(this.projects));
+    const tx = this.db.transaction(["jobs", "projects"], "readonly");
+    return AppStore.whole(tx);
+  }
+  private static async whole(tx: IDBTransaction): Promise<StorageBackup> {
+    const [jobs, rows] = await Promise.all([
+      asked(tx.objectStore("jobs").getAll()) as Promise<Job[]>,
+      asked(tx.objectStore("projects").getAll()) as Promise<ProjectRow[]>,
+    ]);
+    return makeBackup(sortJobs(jobs), byId(rows.map((row) => [row.slot, row.project] as const)));
+  }
+  private async allSaved(): Promise<boolean> {
+    if (!(await this.saved())) return false;
+    await this.queue;
+    return [...this.unsavedProjects.values()].every((fns) => fns.length === 0);
+  }
+
   /**
    * Write everything back the way the versions before IndexedDB read it, for
-   * going back to one. Its chains come back paused: that version takes a part
-   * with no job for one to send. See "Rolling back" in docs/development.md.
+   * going back to one: all of it, checked, or none. Its chains come back
+   * paused: that version takes a part with no job for one to send. What is
+   * stored here stays, and a copy of it as it was, for coming forward again.
+   * See "Rolling back" in docs/development.md.
    */
   async rollBack(): Promise<string> {
-    if (!this.db) throw new Error("Nothing is stored here to roll back.");
-    await this.saved();
-    await this.refresh();
-    const jobs = this.jobs.filter((job) => !job.sending).map(({ removed: _removed, ...job }) => job as Job);
-    const needed = this.isNeeded;
-    writeLegacyJobs(jobs, needed);
-    for (const slot of PROJECT_SLOTS) {
-      const project = this.getProject(slot);
-      if (project) localStorage.setItem(slot, JSON.stringify(legacyProject(project, jobs)));
-      else localStorage.removeItem(slot);
+    const refuse = (why: string) =>
+      new Error(`Not rolled back. ${why} Nothing was changed, and this version goes on working. \`await sorantStorage.backUp()\` downloads a copy of everything.`);
+    if (!this.db) throw refuse("This browser is not storing anything for this page.");
+    if (!(await this.allSaved())) throw refuse("The last change could not be saved yet.");
+    const all = await this.stored();
+    const why = cannotGoBack(all);
+    if (why) throw refuse(why);
+
+    const texts = legacyTexts(JOBS_KEY, PROJECT_SLOTS, all);
+    const previous = AppStore.legacy();
+    let undo: () => void;
+    try {
+      undo = writeTexts(texts);
+    } catch (cause) {
+      throw refuse(`The browser would not take all of it (${cause instanceof Error ? cause.message : cause}).`);
     }
-    const tx = this.db.transaction("meta", "readwrite");
-    const done = finished(tx);
-    const listed = (await asked(tx.objectStore("meta").get("imported"))) as Imported | undefined;
-    tx.objectStore("meta").put({ jobs: [], projects: [], ...listed, key: "imported", rolledBack: true } satisfies Imported);
-    await done;
+    try {
+      const tx = this.db.transaction(["jobs", "projects", "meta"], "readwrite");
+      const done = finished(tx);
+      done.catch(() => undefined);
+      const now = await AppStore.whole(tx);
+      if (!sameData([now.jobs, now.projects], [all.jobs, all.projects])) {
+        tx.abort();
+        throw new Error("Another tab changed something meanwhile. Close the others.");
+      }
+      const meta = tx.objectStore("meta");
+      const listed = (await asked(meta.get("imported"))) as Imported | undefined;
+      meta.put({ key: "before-rollback", backup: { ...all, localStorage: previous }, wrote: texts } satisfies BeforeRollBack);
+      meta.put({ jobs: [], projects: [], ...listed, key: "imported", rolledBack: true } satisfies Imported);
+      await done;
+    } catch (cause) {
+      undo();
+      throw refuse(`It could not be marked as done (${cause instanceof Error ? cause.message : cause}).`);
+    }
     this.close();
     this.problem = "Rolled back. Close every tab of this version and open the earlier one.";
     this.changed();
-    return `Wrote ${jobs.length} jobs and ${[...this.projects.values()].filter(Boolean).length} projects back.`;
-  }
-}
 
-/** A project as the version before could go on with, without sending anything on its own. */
-function legacyProject(project: ProjectLedger, jobs: Job[]): object {
-  const { ledger: _ledger, attempts, runs: _runs, sending: _sending, ...rest } = project as ProjectLedger & {
-    segments?: Array<{ tag?: number }>;
-    windows?: unknown[];
-    scenes?: Array<Record<string, unknown>>;
-  };
-  const units = rest.segments ?? rest.windows;
-  if (!units) {
-    return { ...rest, scenes: rest.scenes?.map((scene) => ({ ...scene, waiting: undefined })) };
+    // Counted from what is there now, not from what was meant.
+    const jobs = parseStoredJobs(localStorage.getItem(JOBS_KEY)).length;
+    const projects = PROJECT_SLOTS.filter((slot) => localStorage.getItem(slot) !== null).length;
+    const left = all.jobs.length - jobs;
+    const going = stillGoing(all.jobs);
+    return [
+      `Wrote ${jobs} jobs and ${projects} projects, and read them back.`,
+      left > 0 ? `${left} never reached ComfyUI and were left out.` : "",
+      going > 0 ? `${going} still rendering: the earlier version follows them.` : "",
+      "Chains are paused. Close every tab of this version now.",
+    ].filter(Boolean).join(" ");
   }
-  const own = jobs.filter((job) => job.musicVideo?.projectId === project.id);
-  const redoneAt: Record<number, number> = {};
-  units.forEach((unit, index) => {
-    const tag = (unit as { tag?: number } | null)?.tag ?? index;
-    const key = unitKey("scene", tag);
-    if (!attempts?.[key]) return;
-    const takes = takesOf(project, own, "scene", tag);
-    redoneAt[index] = takes.length > 0 ? Math.min(...takes.map((job) => job.submittedAt)) : Date.now();
-  });
-  return { ...rest, redoneAt, paused: true };
+
+  /** Everything stored, as text for a file. */
+  async backUp(): Promise<{ text: string; jobs: number; projects: number }> {
+    await this.saved();
+    const all = await this.stored();
+    const before = this.db
+      ? ((await asked(this.db.transaction("meta", "readonly").objectStore("meta").get("before-rollback"))) as BeforeRollBack | undefined)
+      : undefined;
+    const text = JSON.stringify({ ...all, localStorage: AppStore.legacy(), beforeRollBack: before?.backup } satisfies StorageBackup, null, 1);
+    return { text, jobs: all.jobs.length, projects: Object.keys(all.projects).length };
+  }
+
+  /**
+   * Add what a backup has and this browser does not. A run already here, or a
+   * project where there is one, is left as it is; projects come back held.
+   */
+  async restore(text: string): Promise<string> {
+    const backup = readBackup(text);
+    if (!this.db) throw new Error("This browser is not storing anything for this page, so there is nowhere to restore to.");
+    if (!(await this.allSaved())) throw new Error("The last change could not be saved yet. Nothing was restored.");
+    const tx = this.db.transaction(["jobs", "projects"], "readwrite");
+    const done = finished(tx);
+    done.catch(() => undefined);
+    const here = await AppStore.whole(tx);
+    const known = new Set(here.jobs.map((job) => job.promptId));
+    const jobs = backup.jobs.filter((job) => !known.has(job.promptId));
+    const slots = PROJECT_SLOTS.filter((slot) => backup.projects[slot]);
+    const projects = slots.filter((slot) => !here.projects[slot]).map((slot) => ({ slot, project: heldProject(backup.projects[slot]) }));
+    for (const job of jobs) tx.objectStore("jobs").put(job);
+    for (const row of projects) tx.objectStore("projects").put(row satisfies ProjectRow);
+    await done;
+    await this.refresh();
+    this.channel?.post({ jobs: jobs.map((job) => job.promptId), projects: projects.map((row) => row.slot) });
+    const now = await this.stored();
+    const back = new Set(now.jobs.map((job) => job.promptId));
+    const missing = jobs.filter((job) => !back.has(job.promptId)).length;
+    const skipped = slots.length - projects.length;
+    return [
+      `Restored ${jobs.length - missing} jobs and ${projects.length} project${projects.length === 1 ? "" : "s"}.`,
+      jobs.length < backup.jobs.length ? `${backup.jobs.length - jobs.length} jobs were here already.` : "",
+      skipped > 0 ? `${skipped} project${skipped === 1 ? " was" : "s were"} left out, as there is one in its place: start that over first to have it.` : "",
+      missing > 0 ? `${missing} did not stay.` : "",
+    ].filter(Boolean).join(" ");
+  }
 }
 
 let current: AppStore | null = null;
@@ -694,7 +796,32 @@ export function openAppStore(): Promise<AppStore> {
   opening ??= AppStore.open().then((store) => {
     current = store;
     if (typeof window !== "undefined") {
-      (window as unknown as { sorantStorage: object }).sorantStorage = { rollBack: () => store.rollBack() };
+      (window as unknown as { sorantStorage: object }).sorantStorage = {
+        rollBack: () => store.rollBack(),
+        backUp: async () => {
+          const { text, jobs, projects } = await store.backUp();
+          const link = document.createElement("a");
+          link.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+          link.download = `sorant-backup-${new Date().toISOString().slice(0, 10)}.json`;
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+          return `Downloading ${link.download}: ${jobs} jobs and ${projects} projects.`;
+        },
+        /** Asks for the file, at the top of the page. */
+        restore: () =>
+          new Promise<string>((resolve, reject) => {
+            const input = document.createElement("input");
+            input.type = "file";
+            input.accept = ".json,application/json";
+            input.setAttribute("aria-label", "Backup to restore");
+            input.onchange = () => {
+              input.remove();
+              void (input.files?.[0]?.text() ?? Promise.reject(new Error("No file."))).then((text) => store.restore(text)).then(resolve, reject);
+            };
+            document.body.prepend(input);
+            input.click();
+          }),
+      };
     }
     return store;
   });

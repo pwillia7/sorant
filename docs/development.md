@@ -436,14 +436,37 @@ project paused: the old record cannot tell a part never sent from one cleared.
 To go back to 0.45.4 or earlier **with everything made since**, before deploying
 the older version:
 
-1. Close every tab of the app but one.
-2. In that tab's console, run `await sorantStorage.rollBack()`. It says how much
-   it wrote. Chains come back paused, since that version sends any part it finds
-   no job for: check the history before pressing Resume.
-3. Close the tab, deploy the older version, open it.
+1. Close every tab of the app but one, and let anything being sent settle.
+2. In that tab's console, run `await sorantStorage.backUp()`. It downloads a
+   file with everything in it: every run, project, star and lineage.
+3. Run `await sorantStorage.rollBack()`. It writes everything or nothing, reads
+   it back, and says how many runs and projects are there. Chains come back
+   paused, since that version sends any part it finds no job for: check the
+   history before pressing Resume.
+4. Close the tab, deploy the older version, open it.
 
-Each browser has its own storage, so each needs this. Opening the newer version
-again later takes the old version's copy as the current one.
+Each browser has its own storage, so each needs this.
+
+**It refuses, and changes nothing,** when a run or a part is still being sent,
+when `localStorage` will not take all of it, when another tab changes something
+meanwhile, or when the history is over the 2 MB the older version keeps, since
+that one drops the rest as it opens. The message says which. Clearing runs from
+the library, or starting over a finished project, makes room. IndexedDB keeps
+everything throughout, rolled back or not.
+
+**Coming forward again** takes what the older version changed: runs it made,
+starred or cleared, and projects it moved on or put away. Whatever still reads
+as it was written stays as this version had it, and a history that is missing or
+unreadable is not taken for an empty one. The older version may itself drop its
+oldest runs if it makes enough new ones. How everything was before the rollback
+is kept, and is in the file `backUp()` makes, under `beforeRollBack`.
+
+**To restore a backup,** run `await sorantStorage.restore()` and choose the file
+at the top of the page. It adds the runs and projects this browser does not
+have and overwrites nothing; a project's place must be free (**Start over**).
+Projects come back held, so nothing renders until someone presses Resume or
+Render. To restore from before a rollback, save the `beforeRollBack` part as a
+file of its own first.
 
 If the older version is already deployed, or the newer one will not load, the
 original text can be put back by hand from the console on the same address,
