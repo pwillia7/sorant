@@ -556,6 +556,7 @@ and then to localhost — which is what `next dev` wants anyway.
 | `pnpm typecheck` | `tsc --noEmit` |
 | `pnpm test` | How jobs are cancelled, polled and recovered, and how projects are stored, shared between tabs and carried on, against a mocked ComfyUI. Needs nothing but this repo. |
 | `pnpm bench:traffic` | What polling, hand-offs and large files cost: requests by endpoint, bytes each way, time and peak memory. Synthetic, against a stand-in on this machine; it refuses to reach anything else. The memory half needs Linux. `--json <file>` keeps the numbers. To compare with an older version, copy `scripts/bench-traffic.ts` and `scripts/lib/local-only.ts` into a checkout of it. |
+| `pnpm eval:directors` | Compares two candidate rewrites of the H3 directors with the ones the app uses, over 15 synthetic cases, and writes a report to `bench-results/directors/report.html`. Nothing leaves this machine unless you add `--live gateway` or `--live local` and `--yes`. See [Trying other director wording](prompt-rewrite.md#trying-other-director-wording). |
 | `pnpm check:workflows` | Validate param→graph mappings. Needs nothing but this repo. |
 | `pnpm check:nodes` | Ask your ComfyUI whether it has the classes and models the graphs name, whether it holds a gateway key, and whether every offered rewrite model is still in the catalog. Needs `COMFY_URL`. |
 | `pnpm sync:models` | Rebuild the rewrite-model list from the gateway's live catalog. Also runs before every `pnpm build`. |

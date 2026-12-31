@@ -15,7 +15,8 @@
     "models:download": "tsx scripts/download-models.ts",
     "requirements:write": "tsx scripts/write-requirements.ts",
     "smoke": "tsx scripts/smoke.ts",
-    "bench:traffic": "tsx scripts/bench-traffic.ts"
+    "bench:traffic": "tsx scripts/bench-traffic.ts",
+    "eval:directors": "tsx scripts/eval-directors.ts"
   },
   "dependencies": {
     "@vercel/blob": "^2.9.0",
