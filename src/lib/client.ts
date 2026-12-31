@@ -2,6 +2,8 @@
 
 /** Browser-side wrapper around this app's own API. Never talks to ComfyUI. */
 
+import { NOT_QUEUED_HEADER } from "@/lib/not-queued";
+
 const TOKEN_KEY = "video-studio-token";
 
 export class ApiError extends Error {
@@ -10,6 +12,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly field?: string,
     readonly detail?: unknown,
+    /** The run this was the answer to is known not to have been queued. */
+    readonly notQueued = false,
   ) {
     super(message);
     this.name = "ApiError";
@@ -65,6 +69,7 @@ export async function api<T>(
       response.status,
       body.field,
       body.detail,
+      response.headers.has(NOT_QUEUED_HEADER),
     );
   }
 

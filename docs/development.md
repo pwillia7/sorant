@@ -219,11 +219,10 @@ which Vercel functions cannot proxy. So the remaining-time readout is the
 median render time of that workflow's last few runs on this device, measured
 from when rendering *started* rather than when the job was queued.
 
-**History is kept per device** in `localStorage`, with each run's prompt,
+**History is kept per device** in IndexedDB, with each run's prompt,
 settings and result. Only the *reference* is stored, never the video: the file
 stays on the ComfyUI box and streams through `/api/media` on demand. Storing
-media here would exhaust the few megabytes localStorage allows after a couple of
-clips. The trade is that an entry stops playing if ComfyUI's output directory is
+media here would run to gigabytes in an afternoon. The trade is that an entry stops playing if ComfyUI's output directory is
 cleared.
 
 **The limit is 2 million characters of history, not a number of runs.** A run is
@@ -235,13 +234,9 @@ prompts and you keep fewer of them, rather than getting a broken write. Anything
 still queued or running is kept regardless, because its entry is the only record
 of what to poll and what to cancel.
 
-Characters rather than bytes, because that is the unit that matters. An origin
-gets about 5MB, but browsers meter it in UTF-16 — two bytes a character — so the
-real ceiling is nearer 2.5M characters for everything this app stores. A budget
-written as "5MB" would ask for roughly twice the quota and simply be refused.
-Unlimited is not on the table either: `localStorage` writes are synchronous and
-throw past the quota, and a cap is what keeps the failure "the oldest entries
-went" rather than "history silently stopped saving".
+The number dates from when all of this was one `localStorage` value, and is kept
+because a list of that size still draws quickly and still fits if someone goes
+[back a version](#rolling-back-the-storage).
 
 Compute is no longer an argument against a long history, though it used to be.
 This blob was stringified on every poll tick, so its size was paid every 1.5
@@ -364,6 +359,100 @@ few minutes — so a notification can lag the actual finish by up to that long.
 The poll fires immediately on `visibilitychange`, so the moment you look at the
 tab the state is correct regardless.
 
+## Projects, tabs and what may be sent
+
+A long video, a swap, a music video or a multi-scene video is a **project**: it
+sends many runs over hours, some of them by itself. `src/lib/app-store.ts` keeps
+the history and the projects, `src/lib/project-ledger.ts` says what a project
+records, and `src/hooks/use-project.ts` is the only thing that sends for one.
+
+**What a project has sent is its own record, not the history's.** Each keeps,
+per part (`scene:3`, `upscale:3`, `join`):
+
+| On the project | Meaning |
+|---|---|
+| nothing | Never sent. The only state anything is sent from by itself. |
+| `sending`, stage `preparing` | A tab has claimed it and is making the hand-off. Nothing has gone. |
+| `sending`, stage `sent` | The request has left under an id already on record. |
+| `sending`, stage `uncertain` | No answer came and ComfyUI does not know the id. Only a person sends it again. |
+| `runs[promptId]` | Accepted, with how it is going and its files: running, done, failed or forgotten. |
+| `attempts` | How often it was asked for again. An older attempt's runs no longer count. |
+
+So clearing the history, deleting a day or running out of room changes what is
+listed and nothing else. A run a project still needs is marked `removed` rather
+than deleted, and goes once the project is put away.
+
+**Any number of tabs may be open.** Changes are IndexedDB transactions on single
+records, and the browser runs those one at a time: the tab whose claim is in the
+record sends, the others see it taken. A `BroadcastChannel` tells tabs to read a
+record again and decides nothing. A tab that closes while preparing loses its
+claim after 45 seconds; one that closes after sending leaves the id, which any
+tab asks `/api/status` about.
+
+**After every wait, the project is read again.** Stop, Clear, Redo and a new
+project all change it, so a hand-off that comes back late finds its claim gone
+and sends nothing, and a run accepted late is cancelled rather than attached.
+Clear is the exception for renders: those already sent finish into the library.
+
+**This is not exactly-once.** The browser chooses the run's id and saves it
+before sending, so a lost answer can be asked about. But ComfyUI does not refuse
+an id it has seen, and forgets its queue when it restarts. What is left:
+
+- ComfyUI takes a run and restarts, or has its history cleared, before anyone
+  asks. The part shows as *not confirmed*, and Resume or Render may make it twice.
+- A new plan for a music video or multi-scene video is accepted and the tab
+  closes before the project is saved. The plan is in the library, with no
+  project; press Plan again.
+- A project is cleared and its tab closes with a request on the way. The run
+  carries on, and turns up in the library.
+- A tab closes while preparing an automatic join. It is not tried again by
+  itself; the Join button is there.
+
+**With no storage** — some private windows, blocked site data — a banner says so,
+everything lives in the one tab, and projects brought from the old storage are
+held until someone presses Resume. When a save fails, the banner says that, no
+project sends anything, and it is tried again every five seconds.
+
+### Rolling back the storage
+
+Up to 0.45.4 all of this was in `localStorage` (`sorant-jobs`,
+`sorant-clip-chain`, `sorant-long-swap`, `sorant-voice-chain`,
+`sorant-music-video`, `sorant-multi-scene`). The first load of a later version
+copies it to IndexedDB, reads it back, and only then removes those keys. Running
+it again does nothing, including when a tab still on the old version writes its
+copy back. The original text is kept.
+
+Parts that history cannot account for come over as *not confirmed*, and that
+project paused: the old record cannot tell a part never sent from one cleared.
+
+To go back to 0.45.4 or earlier **with everything made since**, before deploying
+the older version:
+
+1. Close every tab of the app but one.
+2. In that tab's console, run `await sorantStorage.rollBack()`. It says how much
+   it wrote. Chains come back paused, since that version sends any part it finds
+   no job for: check the history before pressing Resume.
+3. Close the tab, deploy the older version, open it.
+
+Each browser has its own storage, so each needs this. Opening the newer version
+again later takes the old version's copy as the current one.
+
+If the older version is already deployed, or the newer one will not load, the
+original text can be put back by hand from the console on the same address,
+**without** what was made since:
+
+```js
+const open = indexedDB.open("sorant");
+open.onsuccess = () => {
+  const all = open.result.transaction("meta").objectStore("meta").getAll();
+  all.onsuccess = () => {
+    const first = all.result.filter((row) => row.key.startsWith("backup:"))[0];
+    for (const [key, text] of Object.entries(first.raw)) localStorage.setItem(key, text);
+    location.reload();
+  };
+};
+```
+
 ## ComfyUI-Login authentication
 
 Set up for [liusida/ComfyUI-Login](https://github.com/liusida/ComfyUI-Login). Every
@@ -457,7 +546,7 @@ and then to localhost — which is what `next dev` wants anyway.
 | `pnpm dev` | Dev server |
 | `pnpm build` | Production build |
 | `pnpm typecheck` | `tsc --noEmit` |
-| `pnpm test` | How jobs are cancelled, polled and recovered, against a mocked ComfyUI. Needs nothing but this repo. |
+| `pnpm test` | How jobs are cancelled, polled and recovered, and how projects are stored, shared between tabs and carried on, against a mocked ComfyUI. Needs nothing but this repo. |
 | `pnpm check:workflows` | Validate param→graph mappings. Needs nothing but this repo. |
 | `pnpm check:nodes` | Ask your ComfyUI whether it has the classes and models the graphs name, whether it holds a gateway key, and whether every offered rewrite model is still in the catalog. Needs `COMFY_URL`. |
 | `pnpm sync:models` | Rebuild the rewrite-model list from the gateway's live catalog. Also runs before every `pnpm build`. |
@@ -516,7 +605,7 @@ anything until there is one.
   be done. Real progress would need an SSE relay that opens a WS server-side —
   workable, but it inherits the function timeout ceiling, which is why polling
   is the default.
-- **History is per device.** It lives in `localStorage`, so it does not follow
+- **History is per device.** It lives in the browser's IndexedDB, so it does not follow
   you between desktop and phone. Making it portable would mean real storage
   (Vercel Blob) and a decision about retention.
 - **A music track's length is not something you set.** The slider is a ceiling

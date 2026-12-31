@@ -162,7 +162,17 @@ export async function queuePrompt(
   graph: ComfyGraph,
   clientId: string,
   /** Ahead of everything pending — never ahead of what is already running. */
-  { front = false }: { front?: boolean } = {},
+  {
+    front = false,
+    promptId,
+  }: {
+    front?: boolean;
+    /**
+     * The id to queue it under, a lowercase UUID; ComfyUI makes one up
+     * otherwise. Only a name: sending it twice queues it twice.
+     */
+    promptId?: string;
+  } = {},
 ): Promise<QueuePromptResult> {
   const result = await comfyJson<QueuePromptResult>("/prompt", {
     method: "POST",
@@ -171,6 +181,7 @@ export async function queuePrompt(
       prompt: graph,
       client_id: clientId,
       ...(front ? { front: true } : {}),
+      ...(promptId ? { prompt_id: promptId } : {}),
     }),
     timeoutMs: 30_000,
   });

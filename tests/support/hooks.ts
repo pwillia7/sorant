@@ -6,6 +6,7 @@
  * dependency on jsdom. Import this before anything that imports React.
  */
 import { mock } from "node:test";
+import { IDBFactory } from "fake-indexeddb";
 
 class Store {
   private items = new Map<string, string>();
@@ -34,14 +35,35 @@ define("localStorage", new Store());
 define("sessionStorage", new Store());
 define("IS_REACT_ACT_ENVIRONMENT", true);
 
+/** The app's tabs, as far as storage goes: one database, and news between the stores open on it. */
+const realImmediate = setImmediate;
+let disk = new IDBFactory();
+let ears = new Set<(news: object) => void>();
+export const theDisk = () => disk;
+export function channel() {
+  let mine: ((news: object) => void) | undefined;
+  return {
+    post: (news: object) => {
+      for (const hear of [...ears]) if (hear !== mine) realImmediate(() => hear(structuredClone(news)));
+    },
+    listen: (hear: (news: object) => void) => {
+      mine = hear;
+      ears.add(hear);
+    },
+    close: () => void (mine && ears.delete(mine)),
+  };
+}
+
 // After the globals above, which React DOM reads as it loads.
 /* eslint-disable @typescript-eslint/no-require-imports */
 const React = require("react") as typeof import("react");
 const { createRoot } = require("react-dom/client") as typeof import("react-dom/client");
 
-const realImmediate = setImmediate;
+const { AppStore, setAppStore } = require("../../src/lib/app-store") as typeof import("../../src/lib/app-store");
+export type Tab = import("../../src/lib/app-store").AppStore;
+
 const settle = async () => {
-  for (let i = 0; i < 6; i += 1) await new Promise<void>((done) => realImmediate(done));
+  for (let i = 0; i < 40; i += 1) await new Promise<void>((done) => realImmediate(done));
 };
 
 export const NOW = 1_800_000_000_000;
@@ -53,12 +75,26 @@ export interface Mounted<T> {
   /** Move the clock, letting every poll on the way answer. */
   advance: (ms: number) => Promise<void>;
   unmount: () => Promise<void>;
+  /** The tab's storage. Closing it, with `unmount`, is the tab going away. */
+  tab: Tab;
 }
 
-export async function mount<T>(useHook: () => T): Promise<Mounted<T>> {
+/** Open the store the way a page loading does, migration and all. */
+export async function openTab(factory: IDBFactory | undefined = disk): Promise<Tab> {
+  const opening = AppStore.open({ factory, channel: channel() as never });
+  let store: Tab | undefined;
+  void opening.then((opened) => (store = opened));
+  while (!store) await settle();
+  return store;
+}
+
+/** Mount a hook in a tab: a page of its own, freshly loaded, unless given one. */
+export async function mount<T>(useHook: (tab: Tab) => T, tab?: Tab): Promise<Mounted<T>> {
+  const store = tab ?? (await openTab());
+  setAppStore(store);
   let current!: T;
   const Probe = () => {
-    current = useHook();
+    current = useHook(store);
     return null;
   };
   const container = { ...listeners, nodeType: 1, nodeName: "DIV", tagName: "DIV", ownerDocument: document };
@@ -73,13 +109,17 @@ export async function mount<T>(useHook: () => T): Promise<Mounted<T>> {
     get current() {
       return current;
     },
+    tab: store,
     act,
     advance: async (ms) => {
       for (let left = ms; left > 0; left -= 100) {
         await act(() => mock.timers.tick(Math.min(100, left)));
       }
     },
-    unmount: () => act(() => root.unmount()),
+    unmount: async () => {
+      await act(() => root.unmount());
+      store.close();
+    },
   };
 }
 
@@ -89,6 +129,8 @@ export function useFakeClock() {
 export function restoreClock() {
   mock.timers.reset();
   localStorage.clear();
+  disk = new IDBFactory();
+  ears = new Set();
 }
 
 export function deferred<T>() {
@@ -149,6 +191,7 @@ export function storedJob(promptId: string, extra: Record<string, unknown> = {})
     ...extra,
   };
 }
+/** The history as a version before IndexedDB left it; the next tab to open brings it over. */
 export const store = (jobs: unknown[]) => localStorage.setItem("sorant-jobs", JSON.stringify(jobs));
 export const lost = { phase: "error", lostContact: true, error: "Gave up after 3 failed status checks." };
 export const done = (name = "clip_00001_.mp4") => ({

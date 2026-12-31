@@ -5,6 +5,7 @@ import {
   referenceValues,
 } from "@/lib/workflows/minimax-common";
 import { MAX_SCRIPT_LINES, parseScript, SCRIPT_PARAM, scriptToken } from "@/lib/workflows/script-lines";
+import type { ProjectLedger } from "@/lib/project-ledger";
 import type { ParamValue } from "@/lib/workflows/types";
 import {
   clock,
@@ -31,12 +32,15 @@ import {
  * The scenes and the stitch are ordinary jobs — submitted, polled, kept in the
  * history and retried like any other run — so this holds only what ties them
  * together: where each scene sits in the song, what it was asked to show, and
- * which job made it. Kept in localStorage beside the jobs, so a reload in the
- * middle of a forty-scene render picks up where it was.
+ * which job made it. Kept beside the jobs (app-store.ts), so a reload in the
+ * middle of a forty-scene render picks up where it was. What it has sent is its
+ * own record, not the history's: see project-ledger.ts.
  */
-export interface MusicVideoProject {
+export interface MusicVideoProject extends ProjectLedger {
   id: string;
   createdAt: number;
+  /** How many times rendering was stopped, so a render still sending scenes, in any tab, sends no more. */
+  stops?: number;
   /** Absent on a music video, which every project was before there was a second kind. */
   kind?: PlannedKind;
   /** The song as ComfyUI's input directory names it. Empty for a multi-scene video. */

@@ -1,20 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { StatusPayload } from "@/app/api/status/route";
+import { appStore, type AppStore } from "@/lib/app-store";
 import { api, ApiError } from "@/lib/client";
 import {
   applyRecheck,
   cancelledJob,
-  expireStale,
   learnedEstimateSeconds,
   isActive,
   notificationFor,
   isFavorite,
   lostTrackOf,
-  readJobs,
-  sortJobs,
-  writeJobs,
   type CancelRequest,
   type Job,
   type JobOutput,
@@ -25,6 +22,7 @@ import { askStatuses } from "@/lib/status-query";
 import { workflowLabel, type RunModes } from "@/lib/workflows/modes";
 import { REWRITE_MODEL } from "@/lib/workflows/rewrite-model";
 import type { ParamValue, WorkflowSummary } from "@/lib/workflows/types";
+import { newId } from "@/lib/new-id";
 
 const POLL_INTERVAL_MS = 1500;
 /**
@@ -64,6 +62,13 @@ const CANCEL_TIMEOUT_MS = 35_000;
  */
 const CANCEL_SETTLE_MS = 90_000;
 
+/** How long a request to queue a run may still be on its way: longer than /api/generate is allowed to run. */
+const SEND_LEASE_MS = 90_000;
+/** And after it came back with an error that does not say. */
+const SEND_SETTLE_MS = 15_000;
+/** How often to ask about runs whose sending got no answer. */
+const SEND_CHECK_MS = 3_000;
+
 /** Backoff for the nth consecutive failure, capped to stay responsive. */
 function retryDelayMs(failures: number): number {
   return Math.min(POLL_INTERVAL_MS * 2 ** failures, 10_000);
@@ -88,9 +93,43 @@ interface GenerateResponse {
   estimatedSeconds: number | null;
 }
 
+type SubmitOptions = RunModes & {
+  /** Apply the turbo LoRA the memory-sparing way. Nothing without turbo. */
+  lowVram?: boolean;
+  /** Write the brief on the ComfyUI machine with this local model id. */
+  localDirector?: string;
+  /**
+   * Write the brief with this gateway model, on a workflow that has one —
+   * chosen for the app rather than on the form. See `REWRITE_MODEL`.
+   */
+  rewriteModel?: string;
+  /** The generation whose clip this one was made from, if any. */
+  derivedFrom?: string;
+  /** The music video this run is part of. See `Job.musicVideo`. */
+  musicVideo?: MusicVideoTag;
+};
+
+/**
+ * What came of sending a run.
+ * - `accepted`: it is in ComfyUI's queue, under this id.
+ * - `refused`: it is not, for certain.
+ * - `uncertain`: nobody can say yet. ComfyUI is asked until it answers, and
+ *   the run joins the library if it did arrive. Not to be sent again meanwhile.
+ */
+export type SendResult = { kind: "accepted"; promptId: string } | { kind: "refused" } | { kind: "uncertain" };
+
 export interface JobsController {
-  /** Newest first. */
+  /** The library, newest first. */
   jobs: Job[];
+  /**
+   * Every job on record: the library, the runs taken out of it that a project
+   * still needs, and those on their way to ComfyUI. What a project is built
+   * from; never what tells it that something was not sent.
+   */
+  tracked: Job[];
+  store: AppStore;
+  /** Why nothing is being saved, when nothing is. */
+  storageProblem: string | null;
   activeCount: number;
   /** Median render time for a job's workflow and mode, from this device's own history. */
   estimateFor: (job: Job) => number | null;
@@ -101,22 +140,15 @@ export interface JobsController {
     workflow: WorkflowSummary,
     values: Record<string, ParamValue>,
     /** Each mode is only offered where the workflow declares it. */
-    options?: RunModes & {
-      /** Apply the turbo LoRA the memory-sparing way. Nothing without turbo. */
-      lowVram?: boolean;
-      /** Write the brief on the ComfyUI machine with this local model id. */
-      localDirector?: string;
-      /**
-       * Write the brief with this gateway model, on a workflow that has one —
-       * chosen for the app rather than on the form. See `REWRITE_MODEL`.
-       */
-      rewriteModel?: string;
-      /** The generation whose clip this one was made from, if any. */
-      derivedFrom?: string;
-      /** The music video this run is part of. See `Job.musicVideo`. */
-      musicVideo?: MusicVideoTag;
-    },
+    options?: SubmitOptions,
   ) => Promise<string | null>;
+  /** The same, under an id already on record, and saying which way it failed. */
+  send: (
+    workflow: WorkflowSummary,
+    values: Record<string, ParamValue>,
+    options: SubmitOptions,
+    promptId: string,
+  ) => Promise<SendResult>;
   /**
    * Tag runs as parts of a music video after the fact, by prompt id. Only runs
    * with no tag yet are touched: it is for runs submitted before the tag
@@ -141,7 +173,14 @@ export interface JobsController {
    * asked, so the run is probably still going.
    */
   cancel: (promptId: string) => Promise<boolean>;
+  /**
+   * Take a run out of the library. One a project on screen is built on, or
+   * that is still going for one, is kept out of sight until the project is
+   * put away, so tidying up never costs a project what it has done.
+   */
   remove: (promptId: string) => void;
+  /** Drop a run for good, project or not: a director's reply once it has been read. */
+  forget: (promptId: string) => void;
   /** Drop several at once, so a day's worth is one state write. */
   removeMany: (promptIds: string[]) => void;
   /** Mark or unmark a generation as one to keep. */
@@ -193,7 +232,7 @@ function applyStatus(job: Job, status: StatusPayload | undefined): Job {
     // that ComfyUI took explains it at once: a run that never started leaves
     // no history. One still waiting for its answer waits for that first.
     if (wantsCancel?.state === "accepted") return cancelledJob(job);
-    if (wantsCancel?.state === "pending") return job;
+    if (wantsCancel?.state === "pending" && Date.now() - wantsCancel.at <= CANCEL_TIMEOUT_MS + 5000) return job;
     if (Date.now() - job.submittedAt < SETTLE_GRACE_MS) return job;
     if (wantsCancel) return cancelledJob(job);
     return { ...job, phase: "unknown", queuePosition: null };
@@ -207,7 +246,13 @@ function applyStatus(job: Job, status: StatusPayload | undefined): Job {
       ? Date.now()
       : job.startedAt;
   const cancelRequest =
-    wantsCancel?.state === "accepted" && Date.now() - wantsCancel.at > CANCEL_SETTLE_MS
+    wantsCancel?.state === "pending" && Date.now() - wantsCancel.at > CANCEL_TIMEOUT_MS + 5000
+      ? {
+          state: "failed" as const,
+          at: Date.now(),
+          error: "The page closed before the cancel was answered. Cancel again if it is still going.",
+        }
+      : wantsCancel?.state === "accepted" && Date.now() - wantsCancel.at > CANCEL_SETTLE_MS
       ? {
           state: "failed" as const,
           at: Date.now(),
@@ -226,43 +271,44 @@ function applyStatus(job: Job, status: StatusPayload | undefined): Job {
   return { ...job, phase, queuePosition: status.queuePosition, startedAt, cancelRequest };
 }
 
-export function useJobs(): JobsController {
-  const [jobs, setJobs] = useState<Job[]>(() =>
-    expireStale(sortJobs(readJobs())),
-  );
+export function useJobs(store: AppStore = appStore()): JobsController {
+  const tracked = useSyncExternalStore(store.subscribe, store.getJobs, store.getJobs);
+  const storageProblem = useSyncExternalStore(store.subscribe, store.getProblem, store.getProblem);
+  const setJobs = useCallback((change: (jobs: Job[]) => Job[]) => store.updateJobs(change), [store]);
+  const jobs = useMemo(() => tracked.filter((job) => !job.removed && !job.sending), [tracked]);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitErrorField, setSubmitErrorField] = useState<string | null>(null);
 
-  useEffect(() => {
-    writeJobs(jobs);
-  }, [jobs]);
-
-  // Announce each finished job once. Held in a ref so a re-render cannot
-  // produce a duplicate and a reload does not re-announce old history.
+  // Announce each ending once, whichever tab hears of it first and however
+  // often the page is loaded. The store keeps the list; the ref only saves
+  // asking it again on every render.
   const notifiedRef = useRef<Set<string>>(new Set());
   useEffect(() => {
-    for (const job of jobs) {
+    for (const job of tracked) {
       if (job.phase !== "done" && job.phase !== "error") continue;
-      if (notifiedRef.current.has(job.promptId)) continue;
-      notifiedRef.current.add(job.promptId);
+      const key = `${job.promptId}:${job.phase}`;
+      if (notifiedRef.current.has(key)) continue;
+      notifiedRef.current.add(key);
 
       // Skip anything already finished when the page loaded.
       if (!job.completedAt || Date.now() - job.completedAt > 10_000) continue;
 
       const { title, body, tag } = notificationFor(job);
-      notify(title, body, tag);
+      void store.claimNotice(key).then((first) => {
+        if (first) notify(title, body, tag);
+      });
     }
-  }, [jobs]);
+  }, [tracked, store]);
 
   const activeIds = useMemo(
     () =>
-      jobs
-        .filter(isActive)
+      tracked
+        .filter((job) => isActive(job) && !job.sending)
         .map((job) => job.promptId)
         .sort()
         .join(","),
-    [jobs],
+    [tracked],
   );
 
   /**
@@ -302,14 +348,8 @@ export function useJobs(): JobsController {
           : job,
       ),
     );
-  }, []);
+  }, [setJobs]);
 
-  // The latest jobs, for `recheckLost`, which is called from effects that
-  // should not re-run every time a poll moves a progress bar.
-  const jobsRef = useRef(jobs);
-  useEffect(() => {
-    jobsRef.current = jobs;
-  }, [jobs]);
   const recheckInFlight = useRef(new Map<string, Promise<StatusPayload | undefined>>());
 
   /**
@@ -318,9 +358,7 @@ export function useJobs(): JobsController {
    * Every lost run when no ids are given, newest first and at most
    * `RECHECK_LIMIT` of them — anything older has almost certainly outlived
    * ComfyUI's history. Runs asked for by id are all asked about, however many:
-   * a caller that is owed an answer must not have one skipped. Nor are they
-   * checked against `jobsRef`, which a child's effect reads before it is
-   * brought up to date.
+   * a caller that is owed an answer must not have one skipped.
    *
    * A run already being asked about is not asked about twice: overlapping
    * callers share its answer, each getting the ids it named.
@@ -333,7 +371,8 @@ export function useJobs(): JobsController {
     async (promptIds?: string[]): Promise<Record<string, StatusPayload> | null> => {
       const ids = promptIds
         ? [...new Set(promptIds)]
-        : jobsRef.current
+        : store
+            .getJobs()
             .filter(lostTrackOf)
             .sort((a, b) => b.submittedAt - a.submittedAt)
             .slice(0, RECHECK_LIMIT)
@@ -358,7 +397,7 @@ export function useJobs(): JobsController {
       const answered = answers.filter((answer): answer is readonly [string, StatusPayload] => answer[1] !== undefined);
       return answered.length > 0 ? Object.fromEntries(answered) : null;
     },
-    [],
+    [store, setJobs],
   );
 
   // One request per tick for every 25 jobs in flight, rather than one per job,
@@ -446,117 +485,22 @@ export function useJobs(): JobsController {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [activeIds, abandonActive]);
-
-  const submit = useCallback(
-    async (
-      workflow: WorkflowSummary,
-      values: Record<string, ParamValue>,
-      options?: RunModes & {
-        lowVram?: boolean;
-        localDirector?: string;
-        rewriteModel?: string;
-        derivedFrom?: string;
-        musicVideo?: MusicVideoTag;
-      },
-    ) => {
-      const turbo = Boolean(options?.turbo);
-      const asked = options?.patches ?? [];
-      // Over whatever the values carry, which may be a stored form's or an
-      // old run's: the model is the app's now, and a retry after a refusal is
-      // exactly the run that has to go out on the new one.
-      const params =
-        options?.rewriteModel &&
-        !options.localDirector &&
-        workflow.params.some((param) => param.id === REWRITE_MODEL)
-          ? { ...values, [REWRITE_MODEL]: options.rewriteModel }
-          : values;
-      setSubmitting(true);
-      setSubmitError(null);
-      setSubmitErrorField(null);
-
-      try {
-        const response = await api<GenerateResponse>("/api/generate", {
-          method: "POST",
-          body: JSON.stringify({
-            workflowId: workflow.id,
-            params,
-            turbo,
-            patches: asked,
-            lowVram: Boolean(options?.lowVram),
-            lora: options?.lora,
-            tier: options?.tier,
-            strengths: options?.strengths,
-            alternateBase: options?.alternateBase,
-            ...(options?.localDirector
-              ? { director: "local", localDirector: options.localDirector }
-              : {}),
-          }),
-        });
-
-        // What the run got rather than what was asked for: a step count can
-        // refuse a switch, and recording the request would put this generation
-        // in the wrong bucket for the estimate and name a mode it did not use.
-        const patches = response.patches ?? asked;
-        // Same rule: what was written onto the spliced nodes, not what the form
-        // was showing. Two takes that differ only by a LoRA strength are exactly
-        // the pair the history has to be able to tell apart.
-        const loras = response.loras;
-
-        const job: Job = {
-          promptId: response.promptId,
-          workflowId: workflow.id,
-          // The modes are part of what the run was, so they belong in the name
-          // that shows in the history and in the notification.
-          workflowName: workflowLabel(
-            workflow.name,
-            { turbo, patches },
-            workflow.patches,
-          ),
-          prompt: String(values.prompt ?? ""),
-          turbo,
-          patches,
-          loras,
-          localDirector: response.localDirector === true,
-          localModel: response.localModel,
-          runKey: response.runKey,
-          variant:
-            response.variant ??
-            (workflow.estimateBy
-              ? String(response.resolved?.[workflow.estimateBy.param] ?? "")
-              : undefined),
-          derivedFrom: options?.derivedFrom,
-          musicVideo: options?.musicVideo,
-          hasAudio: Boolean(workflow.hasAudio),
-          submittedAt: Date.now(),
-          phase: "queued",
-          queuePosition: null,
-          outputs: [],
-          resolved: response.resolved,
-          estimatedSeconds: response.estimatedSeconds,
-        };
-
-        setJobs((previous) => [job, ...previous]);
-        return job.promptId;
-      } catch (cause) {
-        setSubmitError(
-          cause instanceof ApiError ? cause.message : "Could not submit the job.",
-        );
-        setSubmitErrorField(
-          cause instanceof ApiError ? (cause.field ?? null) : null,
-        );
-        return null;
-      } finally {
-        setSubmitting(false);
-      }
-    },
-    [],
-  );
+  }, [activeIds, abandonActive, setJobs]);
 
   const cancelsInFlight = useRef(new Map<string, Promise<boolean>>());
   const cancel = useCallback((promptId: string): Promise<boolean> => {
     const underWay = cancelsInFlight.current.get(promptId);
     if (underWay) return underWay;
+
+    // Not known to have arrived: nothing to cancel yet, and stopped if it has.
+    if (store.getJobs().some((job) => job.promptId === promptId && job.sending)) {
+      setJobs((previous) =>
+        previous.map((job) =>
+          job.promptId === promptId && job.sending ? { ...job, sending: { ...job.sending, unwanted: true } } : job,
+        ),
+      );
+      return Promise.resolve(true);
+    }
 
     // Only ever a note on a run that is still open. Its phase is the poll
     // loop's to settle, from what ComfyUI says, so a result that beats the
@@ -601,16 +545,220 @@ export function useJobs(): JobsController {
     })();
     cancelsInFlight.current.set(promptId, asked);
     return asked;
-  }, []);
+  }, [store, setJobs]);
 
-  const remove = useCallback((promptId: string) => {
-    setJobs((previous) => previous.filter((job) => job.promptId !== promptId));
-  }, []);
+  /** A run that was on its way is in ComfyUI's hands: into the library, or stopped if nobody wants it now. */
+  const arrived = useCallback(
+    (promptId: string, change: (job: Job) => Job) => {
+      const unwanted = store.getJobs().find((job) => job.promptId === promptId)?.sending?.unwanted;
+      setJobs((previous) =>
+        previous.map((job) => (job.promptId === promptId ? change({ ...job, sending: undefined }) : job)),
+      );
+      if (unwanted) void cancel(promptId);
+    },
+    [store, setJobs, cancel],
+  );
 
-  const removeMany = useCallback((promptIds: string[]) => {
-    const doomed = new Set(promptIds);
-    setJobs((previous) => previous.filter((job) => !doomed.has(job.promptId)));
-  }, []);
+  // Runs whose sending got no answer here: the request failed without saying
+  // whether it was queued, or the tab that made it has gone. ComfyUI is asked
+  // for the id it would have been queued under. Having it settles the matter;
+  // not having it does too, but only once the request can no longer be on its
+  // way. No answer leaves it open.
+  const sendingIds = useMemo(
+    () => tracked.filter((job) => job.sending && !job.sending.absent).map((job) => job.promptId).sort().join(","),
+    [tracked],
+  );
+  useEffect(() => {
+    if (!sendingIds) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const check = async () => {
+      const ids = sendingIds.split(",").filter((id) => !store.posting.has(id));
+      if (ids.length > 0) {
+        const { statuses } = await askStatuses(ids);
+        for (const id of ids) {
+          const status = statuses[id];
+          if (!status || store.posting.has(id)) continue;
+          if (status.state !== "unknown") arrived(id, (job) => applyStatus(job, status));
+          else {
+            setJobs((previous) =>
+              previous.map((job) =>
+                job.promptId === id && job.sending && !job.sending.absent && Date.now() > job.sending.until
+                  ? { ...job, sending: { ...job.sending, absent: true } }
+                  : job,
+              ),
+            );
+          }
+        }
+      }
+      if (!stopped) timer = setTimeout(check, SEND_CHECK_MS);
+    };
+    timer = setTimeout(check, SEND_CHECK_MS);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [sendingIds, store, setJobs, arrived]);
+
+  const send = useCallback<JobsController["send"]>(
+    async (workflow, values, options, promptId) => {
+      const turbo = Boolean(options.turbo);
+      const asked = options.patches ?? [];
+      // Over whatever the values carry, which may be a stored form's or an
+      // old run's: the model is the app's now, and a retry after a refusal is
+      // exactly the run that has to go out on the new one.
+      const params =
+        options.rewriteModel &&
+        !options.localDirector &&
+        workflow.params.some((param) => param.id === REWRITE_MODEL)
+          ? { ...values, [REWRITE_MODEL]: options.rewriteModel }
+          : values;
+      const forget = () => setJobs((previous) => previous.filter((job) => job.promptId !== promptId));
+      setSubmitting(true);
+      setSubmitError(null);
+      setSubmitErrorField(null);
+      store.posting.add(promptId);
+
+      try {
+        // On record before it goes out, under the id it goes out with. From
+        // here a tab that closes, or an answer that never comes, leaves an id
+        // to ask ComfyUI about rather than a run nobody knows of.
+        const draft: Job = {
+          promptId,
+          workflowId: workflow.id,
+          // The modes are part of what the run was, so they belong in the name
+          // that shows in the history and in the notification.
+          workflowName: workflowLabel(workflow.name, { turbo, patches: asked }, workflow.patches),
+          prompt: String(values.prompt ?? ""),
+          turbo,
+          patches: asked,
+          localDirector: options.localDirector !== undefined,
+          localModel: options.localDirector,
+          derivedFrom: options.derivedFrom,
+          musicVideo: options.musicVideo,
+          hasAudio: Boolean(workflow.hasAudio),
+          submittedAt: Date.now(),
+          phase: "queued",
+          queuePosition: null,
+          outputs: [],
+          resolved: params,
+          estimatedSeconds: null,
+          sending: { until: Date.now() + SEND_LEASE_MS },
+        };
+        setJobs((previous) => [draft, ...previous]);
+        // Not a reason to refuse the run when it cannot be saved: the page
+        // says so already. A project's own claim is, and is checked by it.
+        await store.saved();
+
+        const response = await api<GenerateResponse>("/api/generate", {
+          method: "POST",
+          body: JSON.stringify({
+            promptId,
+            workflowId: workflow.id,
+            params,
+            turbo,
+            patches: asked,
+            lowVram: Boolean(options.lowVram),
+            lora: options.lora,
+            tier: options.tier,
+            strengths: options.strengths,
+            alternateBase: options.alternateBase,
+            ...(options.localDirector
+              ? { director: "local", localDirector: options.localDirector }
+              : {}),
+          }),
+        });
+
+        // What the run got rather than what was asked for: a step count can
+        // refuse a switch, and recording the request would put this generation
+        // in the wrong bucket for the estimate and name a mode it did not use.
+        const patches = response.patches ?? asked;
+        const got: Partial<Job> = {
+          workflowName: workflowLabel(workflow.name, { turbo, patches }, workflow.patches),
+          patches,
+          // Same rule: what was written onto the spliced nodes, not what the
+          // form was showing. Two takes that differ only by a LoRA strength
+          // are exactly the pair the history has to be able to tell apart.
+          loras: response.loras,
+          localDirector: response.localDirector === true,
+          localModel: response.localModel,
+          runKey: response.runKey,
+          variant:
+            response.variant ??
+            (workflow.estimateBy
+              ? String(response.resolved?.[workflow.estimateBy.param] ?? "")
+              : undefined),
+          resolved: response.resolved,
+          estimatedSeconds: response.estimatedSeconds,
+        };
+        if (response.promptId !== promptId) {
+          // A ComfyUI too old to take an id. The run is under its own.
+          setJobs((previous) =>
+            previous.map((job) => (job.promptId === promptId ? { ...job, promptId: response.promptId } : job)),
+          );
+        }
+        arrived(response.promptId, (job) => ({ ...job, ...got }));
+        return { kind: "accepted", promptId: response.promptId };
+      } catch (cause) {
+        setSubmitErrorField(cause instanceof ApiError ? (cause.field ?? null) : null);
+        const message = cause instanceof ApiError ? cause.message : "Could not submit the job.";
+        // 401 is this app's own door, which nothing gets past.
+        if (cause instanceof ApiError && (cause.notQueued || cause.status === 401)) {
+          forget();
+          setSubmitError(message);
+          return { kind: "refused" };
+        }
+        const { statuses } = await askStatuses([promptId]);
+        const status = statuses[promptId];
+        if (status && status.state !== "unknown") {
+          arrived(promptId, (job) => applyStatus(job, status));
+          return { kind: "accepted", promptId };
+        }
+        setJobs((previous) =>
+          previous.map((job) =>
+            job.promptId === promptId && job.sending
+              ? { ...job, sending: { ...job.sending, until: Date.now() + SEND_SETTLE_MS } }
+              : job,
+          ),
+        );
+        setSubmitError(
+          `${message} It is not certain whether ComfyUI queued the run. It is being asked, and the run appears in the library if it did.`,
+        );
+        return { kind: "uncertain" };
+      } finally {
+        store.posting.delete(promptId);
+        setSubmitting(false);
+      }
+    },
+    [store, setJobs, arrived],
+  );
+
+  const submit = useCallback<JobsController["submit"]>(
+    async (workflow, values, options) => {
+      const sent = await send(workflow, values, options ?? {}, newId());
+      return sent.kind === "accepted" ? sent.promptId : null;
+    },
+    [send],
+  );
+
+  // Out of the library. The store drops the record too, unless a project on
+  // screen is built on it: then it goes when the project does.
+  const removeMany = useCallback(
+    (promptIds: string[]) => {
+      const doomed = new Set(promptIds);
+      setJobs((previous) =>
+        previous.flatMap((job) =>
+          !doomed.has(job.promptId) ? [job] : store.isNeeded(job) ? [{ ...job, removed: true, favorite: undefined }] : [],
+        ),
+      );
+    },
+    [store, setJobs],
+  );
+  const remove = useCallback((promptId: string) => removeMany([promptId]), [removeMany]);
+  const forget = useCallback(
+    (promptId: string) => setJobs((previous) => previous.filter((job) => job.promptId !== promptId)),
+    [setJobs],
+  );
 
   const toggleFavorite = useCallback((promptId: string) => {
     setJobs((previous) =>
@@ -618,15 +766,13 @@ export function useJobs(): JobsController {
         job.promptId === promptId ? { ...job, favorite: !job.favorite } : job,
       ),
     );
-  }, []);
+  }, [setJobs]);
 
   // Favourites survive, which is most of what marking one is for: the whole
   // reason to keep a generation is so the tidy-up does not take it.
   const clearFinished = useCallback(() => {
-    setJobs((previous) =>
-      previous.filter((job) => isActive(job) || isFavorite(job)),
-    );
-  }, []);
+    removeMany(store.getJobs().filter((job) => !isActive(job) && !isFavorite(job)).map((job) => job.promptId));
+  }, [store, removeMany]);
 
   const dismissSubmitError = useCallback(() => setSubmitError(null), []);
 
@@ -646,7 +792,7 @@ export function useJobs(): JobsController {
           : job,
       );
     });
-  }, []);
+  }, [setJobs]);
 
   const recover = useCallback(
     (found: Record<string, { outputs: JobOutput[]; completedAt: number }>) => {
@@ -669,22 +815,27 @@ export function useJobs(): JobsController {
         }),
       );
     },
-    [],
+    [setJobs],
   );
 
   return {
     jobs,
+    tracked,
+    store,
+    storageProblem,
     activeCount: jobs.filter(isActive).length,
     estimateFor,
     submitting,
     submitError,
     submitErrorField,
     submit,
+    send,
     tagMusicVideo,
     recover,
     recheckLost,
     cancel,
     remove,
+    forget,
     removeMany,
     toggleFavorite,
     clearFinished,

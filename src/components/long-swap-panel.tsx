@@ -53,7 +53,7 @@ export function SegmentBadge({
   /** Left as it is because its shot was set to no one, rather than SAM finding no one. */
   chosen?: boolean;
 }) {
-  if (original && state !== "failed") {
+  if (original && state !== "failed" && state !== "uncertain") {
     return state === "done" ? (
       <span
         title={
@@ -73,6 +73,18 @@ export function SegmentBadge({
   switch (state) {
     case "waiting":
       return <Badge>waiting</Badge>;
+    case "sending":
+      return (
+        <Badge>
+          <LoaderCircle {...icon} className="size-3 shrink-0 stroke-2 motion-safe:animate-spin" /> sending
+        </Badge>
+      );
+    case "uncertain":
+      return (
+        <span title="It is not known whether ComfyUI ever got this one. Resume sends it again.">
+          <Badge tone="warning">not confirmed</Badge>
+        </span>
+      );
     case "queued":
       return (
         <Badge>
@@ -753,8 +765,8 @@ export function LongSwapPanel({ swap }: { swap: LongSwapController }) {
     ];
   });
   const done = states.filter((state) => state === "done").length;
-  const failed = states.some((state) => state === "failed");
-  const active = states.some((state) => state === "queued" || state === "running");
+  const failed = states.some((state) => state === "failed" || state === "uncertain");
+  const active = states.some((state) => state === "sending" || state === "queued" || state === "running");
   const joined = videoUrl(joinJob);
   const joining = joinJob !== undefined && (joinJob.phase === "queued" || joinJob.phase === "running");
   const joinFailed = joinJob !== undefined && ["error", "cancelled", "unknown"].includes(joinJob.phase);
@@ -849,6 +861,15 @@ export function LongSwapPanel({ swap }: { swap: LongSwapController }) {
         </p>
       ) : null}
 
+      {!swap.voiceJob && project.sending?.voice?.stage === "uncertain" ? (
+        <p className="mb-4 flex flex-wrap items-center gap-2 text-[13px] text-fg-muted" role="status">
+          It is not known whether the new voice was ever made.
+          <Button size="xs" onClick={() => void swap.redoVoice()}>
+            Make it again
+          </Button>
+        </p>
+      ) : null}
+
       {passed.length > 0 ? (
         <p className="mb-4 rounded-lg border border-warning/40 bg-warning/5 p-3 text-[13px] leading-relaxed text-fg" role="status">
           SAM found no one to replace in segment{passed.length > 1 ? "s" : ""} {passed.join(", ")}, so{" "}
@@ -872,7 +893,7 @@ export function LongSwapPanel({ swap }: { swap: LongSwapController }) {
           {done} of {total} done
         </span>
         {stopped && done < total ? (
-          <Button size="sm" variant="primary" onClick={swap.resume} loading={swap.sending}>
+          <Button size="sm" variant="primary" onClick={() => void swap.resume()} loading={swap.sending}>
             Resume
           </Button>
         ) : null}

@@ -55,8 +55,8 @@ export function ClipChainPanel({ chain }: { chain: ClipChainController }) {
     ];
   });
   const done = states.filter((state) => state === "done").length;
-  const failed = states.some((state) => state === "failed");
-  const active = states.some((state) => state === "queued" || state === "running");
+  const failed = states.some((state) => state === "failed" || state === "uncertain");
+  const active = states.some((state) => state === "sending" || state === "queued" || state === "running");
   const joined = videoUrl(joinJob);
   const joining = joinJob !== undefined && (joinJob.phase === "queued" || joinJob.phase === "running");
   const joinFailed = joinJob !== undefined && ["error", "cancelled", "unknown"].includes(joinJob.phase);
@@ -130,7 +130,7 @@ export function ClipChainPanel({ chain }: { chain: ClipChainController }) {
           {done} of {total} done
         </span>
         {stopped && done < total ? (
-          <Button size="sm" variant="primary" onClick={chain.resume} loading={chain.sending}>
+          <Button size="sm" variant="primary" onClick={() => void chain.resume()} loading={chain.sending}>
             Resume
           </Button>
         ) : null}

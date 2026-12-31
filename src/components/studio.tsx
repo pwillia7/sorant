@@ -39,6 +39,7 @@ import { UpdateBadge, useUpdates } from "@/components/update-badge";
 import { StatusPanel } from "@/components/status-panel";
 import { SorantMark } from "@/components/sorant-logo";
 import { useJobs } from "@/hooks/use-jobs";
+import { openAppStore } from "@/lib/app-store";
 import { useMusicVideo } from "@/hooks/use-music-video";
 import { useLongSwap } from "@/hooks/use-long-swap";
 import { useClipChain, VOICE_CHAIN_STORAGE_KEY } from "@/hooks/use-clip-chain";
@@ -235,7 +236,8 @@ export function Studio() {
   const load = useCallback(async () => {
     setBoot({ kind: "loading" });
     try {
-      const config = await api<ConfigPayload>("/api/config");
+      // The library and the projects are read as Workbench mounts.
+      const [config] = await Promise.all([api<ConfigPayload>("/api/config"), openAppStore()]);
       if (config.authRequired && !getToken()) {
         setBoot({ kind: "locked" });
         return;
@@ -1459,6 +1461,11 @@ function Workbench({
           <ThemeToggle />
         </div>
       </header>
+      {jobs.storageProblem ? (
+        <p role="alert" className="border-b border-danger/60 bg-danger/5 px-3 py-2 text-[13px] leading-relaxed text-danger sm:px-5">
+          {jobs.storageProblem}
+        </p>
+      ) : null}
 
       <ConnectionNotice health={health} />
       {problems?.length ? (
