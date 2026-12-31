@@ -10,19 +10,18 @@ import {
   type Facing,
   type LongSwapController,
   type SegmentChoice,
-  type SegmentState,
 } from "@/hooks/use-long-swap";
-import { BACK_PARAM, BACK_VIEW_EDIT } from "@/lib/workflows/minimax-h3-swap";
 import { ImageUpload } from "./ui/image-upload";
 import { MadeFrom } from "./ui/image-made-from";
 import { withToken } from "@/lib/client";
 import { formatDuration, totalRenderMs, type Job } from "@/lib/jobs";
 import { MUSIC_VIDEO_FRAME_RATES, MUSIC_VIDEO_UPSCALE_SIZES } from "@/lib/music-video/project";
+import type { UnitState } from "@/lib/project-ledger";
 import { frameSeekTime } from "@/lib/scene-cuts";
 import { CHAIN_HISTORY, MAX_SEGMENTS, segmentFrames, SLICE_FPS, splitRange } from "@/lib/workflows/slices";
 import type { ParamValue } from "@/lib/workflows/types";
 import { ShotPlanner } from "./shot-planner";
-import { MAX_CHECK_SECONDS, PICK_PARAM, pointedOut, SUBJECT_BOX_PARAM } from "@/lib/workflows/subject-box";
+import { BACK_PARAM, BACK_VIEW_EDIT, MAX_CHECK_SECONDS, PICK_PARAM, pointedOut, SUBJECT_BOX_PARAM } from "@/lib/workflows/subject-box";
 import { BoxPicker, inputVideoUrl } from "./ui/box-picker";
 import { ClipPlayer, type ClipItem } from "./ui/clip-player";
 import { JobRunTime, RunTime } from "./ui/run-time";
@@ -45,7 +44,7 @@ export function SegmentBadge({
   chosen,
   running = "swapping",
 }: {
-  state: SegmentState;
+  state: UnitState;
   /** What a running segment is doing. */
   running?: string;
   job: Job | undefined;
@@ -53,7 +52,7 @@ export function SegmentBadge({
   /** Left as it is because its shot was set to no one, rather than SAM finding no one. */
   chosen?: boolean;
 }) {
-  if (original && state !== "failed") {
+  if (original && state !== "failed" && state !== "uncertain") {
     return state === "done" ? (
       <span
         title={
@@ -73,6 +72,18 @@ export function SegmentBadge({
   switch (state) {
     case "waiting":
       return <Badge>waiting</Badge>;
+    case "sending":
+      return (
+        <Badge>
+          <LoaderCircle {...icon} className="size-3 shrink-0 stroke-2 motion-safe:animate-spin" /> sending
+        </Badge>
+      );
+    case "uncertain":
+      return (
+        <span title="It is not known whether ComfyUI ever got this one. Resume sends it again.">
+          <Badge tone="warning">not confirmed</Badge>
+        </span>
+      );
     case "queued":
       return (
         <Badge>
@@ -753,8 +764,8 @@ export function LongSwapPanel({ swap }: { swap: LongSwapController }) {
     ];
   });
   const done = states.filter((state) => state === "done").length;
-  const failed = states.some((state) => state === "failed");
-  const active = states.some((state) => state === "queued" || state === "running");
+  const failed = states.some((state) => state === "failed" || state === "uncertain");
+  const active = states.some((state) => state === "sending" || state === "queued" || state === "running");
   const joined = videoUrl(joinJob);
   const joining = joinJob !== undefined && (joinJob.phase === "queued" || joinJob.phase === "running");
   const joinFailed = joinJob !== undefined && ["error", "cancelled", "unknown"].includes(joinJob.phase);
@@ -849,6 +860,15 @@ export function LongSwapPanel({ swap }: { swap: LongSwapController }) {
         </p>
       ) : null}
 
+      {!swap.voiceJob && project.sending?.voice?.stage === "uncertain" ? (
+        <p className="mb-4 flex flex-wrap items-center gap-2 text-[13px] text-fg-muted" role="status">
+          It is not known whether the new voice was ever made.
+          <Button size="xs" onClick={() => void swap.redoVoice()}>
+            Make it again
+          </Button>
+        </p>
+      ) : null}
+
       {passed.length > 0 ? (
         <p className="mb-4 rounded-lg border border-warning/40 bg-warning/5 p-3 text-[13px] leading-relaxed text-fg" role="status">
           SAM found no one to replace in segment{passed.length > 1 ? "s" : ""} {passed.join(", ")}, so{" "}
@@ -872,7 +892,7 @@ export function LongSwapPanel({ swap }: { swap: LongSwapController }) {
           {done} of {total} done
         </span>
         {stopped && done < total ? (
-          <Button size="sm" variant="primary" onClick={swap.resume} loading={swap.sending}>
+          <Button size="sm" variant="primary" onClick={() => void swap.resume()} loading={swap.sending}>
             Resume
           </Button>
         ) : null}

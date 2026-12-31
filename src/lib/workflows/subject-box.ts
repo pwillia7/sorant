@@ -22,6 +22,19 @@ export const SUBJECT_BOX_PARAM = "subject_box";
  * chained segment, and tracking starts from it rather than from a fresh pick.
  */
 export const SUBJECT_MASK_PARAM = "subject_mask";
+/** The character from behind, as <Picture 2>. Optional. See `BACK_VIEW` in minimax-h3-swap.ts. */
+export const BACK_PARAM = "character_back_image";
+/**
+ * "1" when the run is of someone with their back to the camera throughout:
+ * the back view goes in as the only picture. Written by the page for a
+ * segment a redo set to back to the camera. See `fromBehindPrompt`.
+ */
+export const FROM_BEHIND_PARAM = "from_behind";
+/** The Image Edit that makes the back view from the character's picture. */
+export const BACK_VIEW_EDIT =
+  "Show this same person from directly behind, wearing exactly the same clothes, hat and accessories, worn the same way: the back of the head and hair, and the back of every garment. Anything printed on the front of the clothes does not show from behind. Same plain background, same framing, same lighting.";
+/** "Change the voice too": the swap's sound given a new voice. */
+export const VOICE_ON_PARAM = "voice_on";
 /** Which rule picks between several matches. */
 export const PICK_PARAM = "pick";
 /** The rule that picks every match: see `pickEveryone` in minimax-h3-swap.ts. */

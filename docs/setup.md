@@ -461,7 +461,6 @@ Fill in `.env.local`:
 | `COMFY_URL` | **Required.** ComfyUI's address, no trailing slash. `http://127.0.0.1:8188` when the app runs on the ComfyUI machine; the public address from step 2 on Vercel. |
 | `COMFY_API_TOKEN` | The ComfyUI-Login token — see below, and mind the `$` escaping. |
 | `APP_ACCESS_TOKEN` | **The app's password** — what you type at the deployed app's gate. There is no default: make one with `openssl rand -hex 32` (or, on Windows, `node -e "console.log(crypto.randomBytes(32).toString('hex'))"`) and keep it in a password manager, or replace it with something easier to type. To change it later, change it here and in Vercel's environment variables, then redeploy. Optional locally, **required before deploying**. |
-| `GENERATION_TIMEOUT_SECONDS` | How long the UI waits on a run before giving up. Default 1800. |
 | `COMFY_BASIC_AUTH` | Optional `user:password`, if ComfyUI sits behind basic auth instead. |
 | `COMFY_AUTH_HEADER_NAME` / `_VALUE` | Optional custom auth header, for other proxies. |
 | `NIGHTLY_RESTART_HOUR` | Optional. The hour (0–23) to restart ComfyUI every night, when nothing is running or queued. Unset, it never does. See "Restarting ComfyUI" below. |
@@ -634,6 +633,8 @@ README for the prompt to paste.
 | First run fails with `tcc.exe … returned non-zero exit status 1` (Windows portable) | The portable Python has no `Include` and `libs` folders, which SageAttention's compiler needs. Copy both from the NuGet `python` package of exactly the same version — the [agent runbook](agent-setup.md#phase-2--custom-node-packs) has the commands. Don't just turn SageAttention off |
 | Fails at the rewrite, no clear reason | Usually the model refused. Pick a different **Rewrite model** behind the header's Gateway button and retry |
 | Rewrite says the model is not in the list | The gateway retired it. Redeploy — the build runs `pnpm sync:models`. Don't commit the regenerated file in your clone; it blocks the next `git pull` |
+| The history is empty after going back to an older version | 0.46 moved it to IndexedDB, which older versions cannot read. Nothing is lost: redeploy the newer version, or follow [Rolling back the storage](development.md#rolling-back-the-storage) |
+| A banner says the browser is not storing anything | A private window or blocked site data. Allow storage for the site; until then history and projects last only as long as the tab |
 | `check:nodes` fails only on models for workflows you skipped | Run it as `pnpm check:nodes --workflows <the ones you downloaded>` |
 | 12 GB card on Linux: `illegal memory access`, Xid errors, a ComfyUI that hangs on to its port | Add `--disable-dynamic-vram` to the launch line, and use `--reserve-vram 1.5` rather than `--lowvram` |
 | 12 GB card: the local rewrite takes an hour, or fails `Expected a cuda device, but got: cpu` | `--lowvram` put Gemma on the CPU. Drop it, or use the gateway rewrite |

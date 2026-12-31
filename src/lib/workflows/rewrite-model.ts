@@ -12,7 +12,7 @@ export { REWRITE_MODELS };
  *
  * Every graph runs its prompt through a language model before the video model
  * sees it — that is what makes a one-line idea a usable prompt, and it is most
- * of what the directors in minimax-common are. Until now that model was
+ * of what the directors in minimax-directors are. Until now that model was
  * whatever was hardcoded in the graph, reached through an OpenAI-only node.
  *
  * It is exposed because the choice has a failure mode nothing else here does.

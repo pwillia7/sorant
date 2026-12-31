@@ -1,6 +1,6 @@
 {
   "name": "sorant",
-  "version": "0.45.4",
+  "version": "0.46.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -8,16 +8,21 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "test:browser": "tsx scripts/test-browser.ts",
+    "check:release": "tsx scripts/check-release.ts",
     "check:workflows": "tsx scripts/check-workflows.ts",
     "check:nodes": "tsx scripts/check-nodes.ts",
     "sync:models": "tsx scripts/sync-gateway-models.ts",
     "models:download": "tsx scripts/download-models.ts",
     "requirements:write": "tsx scripts/write-requirements.ts",
-    "smoke": "tsx scripts/smoke.ts"
+    "smoke": "tsx scripts/smoke.ts",
+    "bench:traffic": "tsx scripts/bench-traffic.ts",
+    "eval:directors": "tsx scripts/eval-directors.ts",
+    "bench:gpu": "tsx scripts/bench-gpu.ts"
   },
   "dependencies": {
     "@vercel/blob": "^2.9.0",
-    "geist": "^1.9.2",
     "lucide-react": "0.460.0",
     "next": "^16.4.5",
     "react": "^19.3.1",
@@ -28,6 +33,8 @@
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "fake-indexeddb": "6.2.9",
+    "playwright-core": "1.66.1",
     "tailwindcss": "^4.3.5",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3"

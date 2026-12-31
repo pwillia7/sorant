@@ -1,9 +1,10 @@
 import { del, get, list } from "@vercel/blob";
 import { storedClipName } from "@/lib/audio-track";
 import { unauthorized } from "@/lib/auth";
-import { inputFileRef, uploadInputFile } from "@/lib/comfy";
+import { ComfyError, inputFileRef, uploadInputFile } from "@/lib/comfy";
 import { errorResponse } from "@/lib/errors";
 import { ParamError } from "@/lib/params";
+import { FileTooLargeError, IncompleteFileError, readBlob } from "@/lib/read-blob";
 import {
   BLOB_UPLOAD_PREFIX,
   LARGE_UPLOAD_MAX_BYTES,
@@ -21,6 +22,9 @@ const ACCEPTED = /^(image|video|audio)\//;
  */
 const ABANDONED_AFTER_MS = 2 * 60 * 60 * 1000;
 
+/** How many pages of 100 a sweep looks through. */
+const SWEEP_PAGES = 5;
+
 /**
  * Claims a file the browser has just uploaded to the Blob store: copies it into
  * ComfyUI's input directory, returns the reference a loader node needs — the
@@ -37,6 +41,7 @@ export async function POST(request: Request) {
 
   let pathname: string | undefined;
   let stored: string | undefined;
+  let unread: ReadableStream<Uint8Array> | undefined;
   try {
     const body = (await request.json()) as { pathname?: string; name?: string };
     pathname = body.pathname?.trim();
@@ -64,6 +69,7 @@ export async function POST(request: Request) {
         "file",
       );
     }
+    unread = blob.stream;
 
     const contentType = blob.blob.contentType ?? "";
     if (!ACCEPTED.test(contentType)) {
@@ -79,12 +85,12 @@ export async function POST(request: Request) {
       );
     }
 
-    const file = await new Response(blob.stream).blob();
+    unread = undefined;
+    const typed = await readBlob(blob.stream, blob.headers, { maxBytes: LARGE_UPLOAD_MAX_BYTES, type: contentType });
     const safeName =
       (body.name || pathname.slice(BLOB_UPLOAD_PREFIX.length))
         .split(/[\\/]/)
         .pop() || "upload";
-    const typed = new Blob([file], { type: contentType });
     // A clip with no soundtrack is marked as such. See storedClipName.
     const uploaded = await uploadInputFile(
       typed,
@@ -98,13 +104,17 @@ export async function POST(request: Request) {
       type: uploaded.type,
     });
   } catch (error) {
-    return errorResponse(error);
+    if (error instanceof FileTooLargeError) {
+      return errorResponse(new ParamError(`That file is over the ${LARGE_UPLOAD_MAX_BYTES / 1024 / 1024} MB limit.`, "file"));
+    }
+    return errorResponse(error instanceof IncompleteFileError ? new ComfyError(error.message, 502) : error);
   } finally {
+    // Turned away before it was read: let go of the download.
+    await unread?.cancel().catch(() => undefined);
     // Best effort, and never the reason a claim fails: the copy is what
     // mattered. Anything this misses is swept by a later claim.
     const target = stored ?? pathname;
-    if (target) await del(target).catch(() => undefined);
-    await sweepAbandoned().catch(() => undefined);
+    await Promise.allSettled([target ? del(target) : undefined, sweepAbandoned()]);
   }
 }
 
@@ -115,10 +125,16 @@ function encodedPath(pathname: string): string {
 
 /** Deletes uploads nobody claimed. See ABANDONED_AFTER_MS. */
 async function sweepAbandoned(): Promise<void> {
-  const { blobs } = await list({ prefix: BLOB_UPLOAD_PREFIX, limit: 100 });
   const cutoff = Date.now() - ABANDONED_AFTER_MS;
-  const stale = blobs
-    .filter((blob) => new Date(blob.uploadedAt).getTime() < cutoff)
-    .map((blob) => blob.url);
-  if (stale.length > 0) await del(stale);
+  let cursor: string | undefined;
+  // In name order, not by age, so an old one can be behind a page of new ones.
+  for (let page = 0; page < SWEEP_PAGES; page += 1) {
+    const found = await list({ prefix: BLOB_UPLOAD_PREFIX, limit: 100, cursor });
+    const stale = found.blobs
+      .filter((blob) => new Date(blob.uploadedAt).getTime() < cutoff)
+      .map((blob) => blob.url);
+    if (stale.length > 0) await del(stale);
+    if (!found.hasMore || !found.cursor) return;
+    cursor = found.cursor;
+  }
 }

@@ -1,6 +1,9 @@
 import { unauthorized } from "@/lib/auth";
 import { estimateScale } from "@/lib/workflows/slices";
+import { NOT_QUEUED_HEADER } from "@/lib/not-queued";
 import {
+  ComfyAuthError,
+  ComfyError,
   enumValuesFor,
   freeMemory,
   getNodeSchema,
@@ -30,10 +33,14 @@ export const maxDuration = 60;
  */
 export async function POST(request: Request) {
   const denied = unauthorized(request);
-  if (denied) return denied;
+  if (denied) return notQueued(denied);
 
+  // From here an error no longer means the run was not queued.
+  let sent = false;
   try {
     const body = (await request.json()) as {
+      /** The id to queue it under, chosen by the browser so it can ask about it whatever comes back. */
+      promptId?: string;
       workflowId?: string;
       params?: Record<string, unknown>;
       turbo?: boolean;
@@ -47,6 +54,9 @@ export async function POST(request: Request) {
       localDirector?: string;
     };
 
+    if (body.promptId !== undefined && !UUID.test(body.promptId)) {
+      throw new ParamError("The run's id is not a UUID.");
+    }
     if (!body.workflowId) {
       throw new ParamError("No workflow selected.");
     }
@@ -133,13 +143,13 @@ export async function POST(request: Request) {
 
     const problems = validateWorkflow(workflow);
     if (problems.length > 0) {
-      return Response.json(
+      return notQueued(Response.json(
         {
           error: `Workflow "${workflow.id}" is misconfigured and was not submitted.`,
           detail: problems,
         },
         { status: 500 },
-      );
+      ));
     }
 
     // Validate selects against the live enum lists, so a value that is valid on
@@ -196,7 +206,9 @@ export async function POST(request: Request) {
     const scaled = scale > 1 ? scale : undefined;
 
     const clientId = crypto.randomUUID();
+    sent = true;
     const result = await queuePrompt(graph, clientId, {
+      promptId: body.promptId,
       front: workflow.tool === true || workflow.jumpsQueue?.(resolved) === true,
     });
 
@@ -239,8 +251,20 @@ export async function POST(request: Request) {
       ), scaled),
     });
   } catch (error) {
-    return errorResponse(error);
+    // ComfyUI's own refusal of a graph is a 400.
+    const refused =
+      error instanceof ComfyAuthError ||
+      (error instanceof ComfyError && error.upstream !== undefined && error.upstream < 500);
+    return sent && !refused ? errorResponse(error) : notQueued(errorResponse(error));
   }
+}
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+/** See `NOT_QUEUED_HEADER`. */
+function notQueued(response: Response): Response {
+  response.headers.set(NOT_QUEUED_HEADER, "1");
+  return response;
 }
 
 /** An estimate times the runs' worth of work a submission is. */

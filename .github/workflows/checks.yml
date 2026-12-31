@@ -1,4 +1,4 @@
-# Types, every workflow's targets against its graph, and a build.
+# Types, every workflow's targets against its graph, the offline tests, and a build.
 # Nothing here needs a secret, a GPU or ComfyUI.
 name: checks
 
@@ -28,4 +28,5 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm check:workflows
+      - run: pnpm test
       - run: pnpm build

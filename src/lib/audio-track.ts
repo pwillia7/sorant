@@ -9,18 +9,40 @@
  * graph is built rather than discovered halfway through it.
  *
  * Read from the container rather than by asking a decoder, because the answer
- * is in the header and every file that reaches here is already in memory: an
- * MP4 or MOV says what each track is in its `hdlr` box, a WebM or Matroska file
- * in each track's `TrackType`. Neither needs the media itself.
+ * is in the header: an MP4 or MOV says what each track is in its `hdlr` box, a
+ * WebM or Matroska file in each track's `TrackType`. Neither needs the media
+ * itself, so it is stepped over and only the header is ever copied out of the
+ * Blob — these files run to hundreds of megabytes.
  *
  * Null means the file is not a container this recognises, or one whose header
  * it could not find. Callers treat that as "has audio", which is what every
  * run assumed before this existed — an unanswered question must not throw away
  * a soundtrack that is there.
  */
-export function hasAudioTrack(bytes: Uint8Array): boolean | null {
-  if (isMatroska(bytes)) return matroskaHasAudio(bytes);
-  return mp4HasAudio(bytes);
+export async function hasAudioTrack(file: Blob): Promise<boolean | null> {
+  const peek = peeker(file);
+  return isMatroska(await peek(0, 4)) ? matroskaHasAudio(file, peek) : mp4HasAudio(file, peek);
+}
+
+/** Up to `length` bytes of a file from `at`, fewer at its end. */
+type Peek = (at: number, length: number) => Promise<Uint8Array>;
+
+const WINDOW_BYTES = 64 * 1024;
+
+const bytesOf = async (file: Blob, start: number, end: number) =>
+  new Uint8Array(await file.slice(start, end).arrayBuffer());
+
+/** Reads a window at a time, so a file of many small elements is not as many reads. */
+function peeker(file: Blob): Peek {
+  let start = 0;
+  let held = new Uint8Array(0);
+  return async (at, length) => {
+    if (at < start || at + length > start + held.length) {
+      start = at;
+      held = await bytesOf(file, at, at + WINDOW_BYTES);
+    }
+    return held.subarray(at - start, at - start + length);
+  };
 }
 
 /**
@@ -52,7 +74,7 @@ const VIDEO_EXTENSIONS = /\.(mp4|webm|mkv|mov|m4v)$/i;
 export async function storedClipName(file: Blob, name: string): Promise<string> {
   const isVideo = file.type.startsWith("video/") || VIDEO_EXTENSIONS.test(name);
   if (!isVideo || isSilentClip(name)) return name;
-  const audio = hasAudioTrack(new Uint8Array(await file.arrayBuffer()));
+  const audio = await hasAudioTrack(file);
   return audio === false ? `${SILENT_CLIP_PREFIX}${name}` : name;
 }
 
@@ -94,38 +116,48 @@ const MP4_CONTAINERS = new Set(["moov", "trak", "mdia"]);
  * the four bytes after the version, flags and a reserved word. Null when there
  * is no `moov` at all — not an MP4, or one truncated before its header.
  */
-function mp4HasAudio(bytes: Uint8Array): boolean | null {
+async function mp4HasAudio(file: Blob, peek: Peek): Promise<boolean | null> {
   let sawMoov = false;
-
-  const walk = (start: number, end: number): boolean => {
-    let at = start;
-    while (at + 8 <= end) {
-      let size = uint32(bytes, at);
-      const type = fourcc(bytes, at + 4);
-      let header = 8;
-      if (size === 1) {
-        // A 64-bit size follows. Past 2^53 is not a file anyone uploads.
-        if (at + 16 > end) return false;
-        size = uint32(bytes, at + 8) * 0x100000000 + uint32(bytes, at + 12);
-        header = 16;
-      } else if (size === 0) {
-        size = end - at;
-      }
-      if (size < header || at + size > end) return false;
-
-      if (type === "moov") sawMoov = true;
-      if (MP4_CONTAINERS.has(type)) {
-        if (walk(at + header, at + size)) return true;
-      } else if (type === "hdlr" && at + header + 12 <= end) {
-        if (fourcc(bytes, at + header + 8) === "soun") return true;
-      }
-      at += size;
+  for (let at = 0; at + 8 <= file.size; ) {
+    const box = mp4Box(await peek(at, 16), file.size - at);
+    if (!box) break;
+    if (box.type === "moov") sawMoov = true;
+    if (MP4_CONTAINERS.has(box.type) && boxesHaveSound(await bytesOf(file, at + box.header, at + box.size))) {
+      return true;
     }
-    return false;
-  };
+    at += box.size;
+  }
+  return sawMoov ? false : null;
+}
 
-  const found = walk(0, bytes.length);
-  return found ? true : sawMoov ? false : null;
+/** The box whose first bytes these are, or null when it does not fit in what is `left`. */
+function mp4Box(bytes: Uint8Array, left: number): { type: string; header: number; size: number } | null {
+  let size = uint32(bytes, 0);
+  let header = 8;
+  if (size === 1) {
+    // A 64-bit size follows. Past 2^53 is not a file anyone uploads.
+    if (left < 16) return null;
+    size = uint32(bytes, 8) * 0x100000000 + uint32(bytes, 12);
+    header = 16;
+  } else if (size === 0) {
+    size = left;
+  }
+  return size < header || size > left ? null : { type: fourcc(bytes, 4), header, size };
+}
+
+function boxesHaveSound(bytes: Uint8Array): boolean {
+  for (let at = 0; at + 8 <= bytes.length; ) {
+    const box = mp4Box(bytes.subarray(at, at + 16), bytes.length - at);
+    if (!box) return false;
+    const body = bytes.subarray(at + box.header, at + box.size);
+    if (MP4_CONTAINERS.has(box.type)) {
+      if (boxesHaveSound(body)) return true;
+    } else if (box.type === "hdlr" && body.length >= 12) {
+      if (fourcc(body, 8) === "soun") return true;
+    }
+    at += box.size;
+  }
+  return false;
 }
 
 const EBML_SEGMENT = 0x18538067;
@@ -166,40 +198,51 @@ function vint(
  * before the first Cluster in every file a recorder or an encoder writes, so
  * the walk stops at the first Cluster it reaches and never needs to.
  */
-function matroskaHasAudio(bytes: Uint8Array): boolean | null {
-  const elements = function* (start: number, end: number) {
-    let at = start;
-    while (at < end) {
-      const id = vint(bytes, at, true);
-      if (!id) return;
-      const size = vint(bytes, at + id.length, false);
-      if (!size) return;
-      const body = at + id.length + size.length;
-      const bodyEnd = size.unknown ? end : Math.min(end, body + size.value);
-      yield { id: id.value, body, bodyEnd };
-      if (size.unknown) return;
-      at = bodyEnd;
-    }
-  };
-
-  for (const top of elements(0, bytes.length)) {
-    if (top.id !== EBML_SEGMENT) continue;
-    for (const child of elements(top.body, top.bodyEnd)) {
-      if (child.id === EBML_CLUSTER) return null;
-      if (child.id !== EBML_TRACKS) continue;
-      for (const entry of elements(child.body, child.bodyEnd)) {
-        if (entry.id !== EBML_TRACK_ENTRY) continue;
-        for (const field of elements(entry.body, entry.bodyEnd)) {
-          if (
-            field.id === EBML_TRACK_TYPE &&
-            bytes[field.bodyEnd - 1] === TRACK_TYPE_AUDIO
-          ) {
-            return true;
-          }
-        }
+async function matroskaHasAudio(file: Blob, peek: Peek): Promise<boolean | null> {
+  for (let at = 0; at < file.size; ) {
+    const top = ebmlElement(await peek(at, 16), at, file.size);
+    if (!top) return null;
+    if (top.id === EBML_SEGMENT) {
+      for (let inner = top.body; inner < top.end; ) {
+        const child = ebmlElement(await peek(inner, 16), inner, top.end);
+        if (!child) break;
+        if (child.id === EBML_CLUSTER) return null;
+        if (child.id === EBML_TRACKS) return tracksHaveSound(await bytesOf(file, child.body, child.end));
+        if (child.unknown) break;
+        inner = child.end;
       }
-      return false;
     }
+    if (top.unknown) return null;
+    at = top.end;
   }
   return null;
+}
+
+/** The element whose first bytes these are, found at `at` inside something ending at `limit`. */
+function ebmlElement(bytes: Uint8Array, at: number, limit: number) {
+  const id = vint(bytes, 0, true);
+  const size = id && vint(bytes, id.length, false);
+  if (!id || !size) return null;
+  const body = at + id.length + size.length;
+  return { id: id.value, body, end: size.unknown ? limit : Math.min(limit, body + size.value), unknown: size.unknown };
+}
+
+function* ebmlElements(bytes: Uint8Array, start: number, limit: number) {
+  for (let at = start; at < limit; ) {
+    const element = ebmlElement(bytes.subarray(at, at + 16), at, limit);
+    if (!element) return;
+    yield element;
+    if (element.unknown) return;
+    at = element.end;
+  }
+}
+
+function tracksHaveSound(bytes: Uint8Array): boolean {
+  for (const entry of ebmlElements(bytes, 0, bytes.length)) {
+    if (entry.id !== EBML_TRACK_ENTRY) continue;
+    for (const field of ebmlElements(bytes, entry.body, entry.end)) {
+      if (field.id === EBML_TRACK_TYPE && bytes[field.end - 1] === TRACK_TYPE_AUDIO) return true;
+    }
+  }
+  return false;
 }

@@ -5,6 +5,7 @@ import {
   referenceValues,
 } from "@/lib/workflows/minimax-common";
 import { MAX_SCRIPT_LINES, parseScript, SCRIPT_PARAM, scriptToken } from "@/lib/workflows/script-lines";
+import type { ProjectLedger } from "@/lib/project-ledger";
 import type { ParamValue } from "@/lib/workflows/types";
 import {
   clock,
@@ -31,10 +32,11 @@ import {
  * The scenes and the stitch are ordinary jobs — submitted, polled, kept in the
  * history and retried like any other run — so this holds only what ties them
  * together: where each scene sits in the song, what it was asked to show, and
- * which job made it. Kept in localStorage beside the jobs, so a reload in the
- * middle of a forty-scene render picks up where it was.
+ * which job made it. Kept beside the jobs (app-store.ts), so a reload in the
+ * middle of a forty-scene render picks up where it was. What it has sent is its
+ * own record, not the history's: see project-ledger.ts.
  */
-export interface MusicVideoProject {
+export interface MusicVideoProject extends ProjectLedger {
   id: string;
   createdAt: number;
   /** Absent on a music video, which every project was before there was a second kind. */
@@ -168,6 +170,8 @@ export interface ProjectScene extends SceneWindow, Partial<OutlineScene> {
   rewritePromptId?: string;
   /** How many times it has been put back after a transient gateway failure. */
   retries?: number;
+  /** Someone stopped it, so a gateway failure is not to put it back. Gone once it is asked for again. */
+  stopped?: boolean;
   /** The job that upscaled its clip, if the video has been upscaled. */
   upscalePromptId?: string;
   /**
@@ -1431,9 +1435,6 @@ function unescapeJson(raw: string): string {
     return raw;
   }
 }
-
-/** Whether a scene is still to be (re)submitted. */
-export const needsRender = (scene: ProjectScene): boolean => !scene.promptId;
 
 /**
  * Whether a scene is rendered carrying on from the one before it rather than

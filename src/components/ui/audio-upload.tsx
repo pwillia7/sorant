@@ -148,7 +148,11 @@ export function AudioUpload({
         className="sr-only"
         disabled={disabled || uploading}
         aria-describedby={describedBy}
-        onChange={(event) => pick(event.target.files)}
+        onChange={(event) => {
+          pick(event.target.files);
+          // Or choosing the same file again, after an upload that failed, is no change.
+          event.target.value = "";
+        }}
       />
 
       {compact && !previewUrl && !expanded ? (

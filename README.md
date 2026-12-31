@@ -183,7 +183,7 @@ for agents, and most agents find it on their own:
 Prefer to do it yourself? Follow the [setup guide](docs/setup.md), in order —
 most failed setups skipped a step. In short:
 
-1. **[Get ComfyUI ready](docs/setup.md#1-get-comfyui-ready)** — seven node packs,
+1. **[Get ComfyUI ready](docs/setup.md#1-get-comfyui-ready)** — eight node packs,
    the model files you want (`pnpm install`, then `pnpm models:download`), a password,
    and a choice of where prompts are rewritten: on that machine, or with an AI
    Gateway key.
@@ -240,6 +240,13 @@ anything.
    `vercel deploy --prod` in the folder.
 4. Reload the app. The notice goes away once the new version is live.
 
+**From 0.45 or older:** your history and projects move to the browser's larger
+storage (IndexedDB) the first time you open 0.46, by themselves. Close other
+tabs of the app first. A long video that was half finished may come back paused;
+check which parts are in the history, then press **Resume**. Before going back to
+an older version, follow
+[Rolling back the storage](docs/development.md#rolling-back-the-storage).
+
 ## When something goes wrong
 
 Run `pnpm check:nodes` first — it names every missing pack, model file and key.
@@ -253,6 +260,9 @@ The usual suspects:
 | Fails at the rewrite step | No key on the ComfyUI machine, or the model refused — pick another |
 | The Windows machine restarts mid-run | The [GPU timeout](docs/setup.md#on-windows-raise-the-gpu-timeout-first) |
 | Runs get slower over a day | ComfyUI's memory grows; **Restart ComfyUI** in the status panel, or [restart it nightly](docs/setup.md#restarting-comfyui) |
+
+| A part reads **not confirmed** | ComfyUI restarted before it answered. Look for the clip in ComfyUI's output folder, then press **Resume** or **Render** to make it again |
+| A cancelled run is still going | ComfyUI refused or did not answer. The run is still followed; press **Cancel** again |
 
 The [full troubleshooting table](docs/setup.md#troubleshooting) has the rest.
 
@@ -311,6 +321,8 @@ One short walkthrough per workflow, about 11 minutes in all. Watch them as a
 | `pnpm models:download` | Download the model files for the workflows you choose into a ComfyUI install. Run with `--comfy <folder>` to see sizes first. |
 | `pnpm check:nodes` | Ask your ComfyUI for every pack, model and key the app needs. Needs `COMFY_URL`. |
 | `pnpm check:workflows` | Check every workflow definition against its own graph. Needs nothing but this repo. |
+| `pnpm test` | The offline tests, against a stand-in ComfyUI. |
+| `pnpm check:release` | Everything that can be checked without a GPU: types, workflows, tests, a build and a real browser. |
 | `pnpm sync:models` | Rebuild the rewrite-model list from the AI Gateway's live catalog. |
 | `pnpm smoke` | Run one short Text to Video through the app and wait for it — the end-to-end check that a setup works. `--director local` for the on-machine rewrite (`--local-model` to pick which), `--url` for a deployment. |
 | `pnpm requirements:write` | Rewrite `machine-requirements.json`, what this version needs from the ComfyUI machine. Run after changing a workflow. |
@@ -321,7 +333,12 @@ One short walkthrough per workflow, about 11 minutes in all. Watch them as a
   WebSocket, which a Vercel function cannot proxy, so the bar is timed against
   what past runs took.
 - **History is per device.** It lives in the browser, so it does not follow you
-  from desktop to phone.
+  from desktop to phone, and clearing the site's data deletes it. To keep a
+  copy, run `await sorantStorage.backUp()` in the browser console; see
+  [backing up and restoring](docs/development.md#rolling-back-the-storage).
+- **A part can be rendered twice if ComfyUI restarts at the wrong moment.** If it
+  takes a run and restarts before the app hears back, the part reads *not
+  confirmed* and is sent again only when you ask.
 - **A song's length is a ceiling, not a setting.** The model decides where it
   ends. See [Music](docs/workflows.md#music).
 - **Voice swap changes one voice per run.** For a second speaker, run it again

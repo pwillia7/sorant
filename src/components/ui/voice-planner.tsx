@@ -3,10 +3,9 @@
 import { AudioLines, Pause, Play, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { StatusPayload } from "@/app/api/status/route";
-import { api, ApiError } from "@/lib/client";
+import { api, ApiError, stopRun } from "@/lib/client";
 import type { ParamValue } from "@/lib/workflows/types";
-import { cleanFaces, parseVoicePlan, type VoicePlan, type VoiceSegment } from "@/lib/workflows/voice";
-import { VOICE_SPEAKERS_ID } from "@/lib/workflows/voice-swap";
+import { cleanFaces, parseVoicePlan, VOICE_SPEAKERS_ID, type VoicePlan, type VoiceSegment } from "@/lib/workflows/voice";
 import { inputVideoUrl } from "./box-picker";
 import { Button, Spinner } from "./button";
 
@@ -138,6 +137,8 @@ export function VoicePlanner({
   // The scan: queued ahead of anything pending, polled like the mask check.
   const sourceRef = useRef(source);
   sourceRef.current = source;
+  /** While a cancel is being answered nothing is taken: it may still win. */
+  const cancelling = useRef(false);
   useEffect(() => {
     if (!promptId) return;
     let stopped = false;
@@ -154,6 +155,7 @@ export function VoicePlanner({
       try {
         const status = await api<StatusPayload>(`/api/status?${new URLSearchParams({ promptId })}`);
         if (stopped) return;
+        if (cancelling.current) return void setTimeout(poll, POLL_MS);
         if (status.state === "done") {
           const text = status.briefs?.Speakers;
           if (!text) return finish("The search finished without saying who talks.");
@@ -205,11 +207,16 @@ export function VoicePlanner({
   };
 
   const cancel = async () => {
-    if (!promptId) return;
-    const id = promptId;
+    if (!promptId || cancelling.current) return;
+    cancelling.current = true;
+    const answer = await stopRun(promptId);
+    cancelling.current = false;
+    // One that had just finished is taken by the poll.
+    if (answer === "nothing") return;
+    if (answer !== "stopped") return setError(answer.error);
     setPromptId(null);
     setStage("idle");
-    await api("/api/cancel", { method: "POST", body: JSON.stringify({ promptId: id }) }).catch(() => undefined);
+    setError(null);
   };
 
   // Listening to a stretch: the source itself, played from its start to its end.

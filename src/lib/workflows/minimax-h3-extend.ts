@@ -16,7 +16,6 @@ import {
   directorTarget,
   FRAME_EXPRESSION,
   durationParam,
-  EXTEND_DIRECTOR,
   h3Patches,
   h3ContentLora,
   h3StepSampler,
@@ -26,6 +25,7 @@ import {
   samplingParams,
   type MinimaxNodeIds,
 } from "./minimax-common";
+import { EXTEND_DIRECTOR } from "./minimax-directors";
 
 /**
  * MiniMax H3 extend: keep a clip running past where it stopped.

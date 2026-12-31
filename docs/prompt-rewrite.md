@@ -187,7 +187,7 @@ agree with each other either:
   characters into neutral poses, and motion already underway carried through
   the join. It also holds the previous clip's dialogue to the previous clip.
 
-All of them live in `minimax-common.ts` and are workflow data: treat them as
+All of them live in `minimax-directors.ts` and are workflow data: treat them as
 data, not prose to tidy. The camera vocabulary in particular is a closed list,
 and a synonym that reads better is worse.
 
@@ -408,3 +408,31 @@ lyrics for me* or *Plan the sections* is on, and those are switches of their
 own; with the caption rewrite off it reads what the user typed, which is what
 the model is being given as its caption either way.
 
+## Trying other director wording
+
+The directors are long, and in places they repeat or contradict themselves.
+`scripts/directors/` holds two candidates for each of the five H3 directors
+(Text, Image, Reference, Remix, Extend). **The app uses neither.**
+
+- **dedup**: today's text with a list of exact edits, each with its reason.
+- **short**: rewritten at about half the length. It leaves out what a run has
+  no use for, and has the graph add the line Image and Extend must open with.
+
+`pnpm eval:directors` builds the graph the app would queue for each case, puts
+a candidate in the director's place, and reports sizes, rules covered and
+contradictions. It shows that no instruction was lost. It cannot show that a
+model follows the new wording as well.
+
+For that, `--live gateway` or `--live local` has your ComfyUI write the prompts,
+and scores them for format, faithfulness and additions. It runs the director
+alone, uploads only drawings made of flat shapes, and says what it will do
+until you add `--yes`. The gateway is billed to your key; local uses your GPU.
+Replies are kept in `bench-results/directors/`; `--trials <file>` puts them
+back in the report.
+
+Before a candidate becomes the default, someone has to compare videos made from
+both prompts with the same seed, for likeness and continuity. The report never
+recommends switching by itself.
+
+A test holds the current directors to `tests/fixtures/director-baseline.json`.
+After changing one on purpose, run `pnpm eval:directors --freeze`.

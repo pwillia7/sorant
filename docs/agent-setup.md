@@ -896,6 +896,13 @@ On the ComfyUI machine:
    `--director local` if they use the local rewrite), and the person sees no
    update notice in the header and no workflow card saying the ComfyUI machine
    is missing something.
+4. **Coming from 0.45 or older:** the history and projects move to IndexedDB the
+   first time each browser opens the new version. Have the person close other
+   tabs of the app first, and tell them a half-finished project may come back
+   paused. **Do not redeploy an older version** without running
+   [Rolling back the storage](development.md#rolling-back-the-storage) in each
+   browser first: the older one cannot read the new storage, and would show an
+   empty history.
 
 ## When something is wrong
 

@@ -13,7 +13,6 @@ import {
   durationParam,
   lookBlock,
   lookParam,
-  TEXT_DIRECTOR,
   h3Patches,
   h3ContentLora,
   h3StepSampler,
@@ -24,6 +23,7 @@ import {
   samplingParams,
   type MinimaxNodeIds,
 } from "./minimax-common";
+import { TEXT_DIRECTOR } from "./minimax-directors";
 
 /**
  * MiniMax H3 text-to-video, with audio.
@@ -42,7 +42,7 @@ import {
  * 3. The prompt is not written to the video node. What the user types goes to
  *    node 123, an LLM rewrites it into a shot-by-shot description (120/121),
  *    and only that expanded text reaches 105:104. So a one-line idea is a
- *    perfectly good prompt here — see TEXT_DIRECTOR in minimax-common.
+ *    perfectly good prompt here — see TEXT_DIRECTOR in minimax-directors.
  */
 
 /**

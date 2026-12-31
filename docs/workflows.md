@@ -34,7 +34,7 @@ with the overview table, then jump to the one you are using.
 Six target **MiniMax H3** and produce a video with a generated audio track.
 Text to Image and Picture character swap run **MiniMax H3 Image**, the still
 model. They share sampling, timing and encoding controls via
-`minimax-common.ts`.
+`minimax-common.ts`; what the directors are told is in `minimax-directors.ts`.
 
 | Workflow | Output size comes from |
 | --- | --- |
@@ -159,6 +159,16 @@ the browser: a generated clip is comfortably past the 4.5 MB body cap, and the
 bytes would otherwise cross the user's connection twice for no reason. Extend
 uses the same route: the two differ in what they do with a clip, not in how it
 reaches ComfyUI's input directory.
+
+**A long remix in continuous parts hands on the latent tail alone.** Each part
+loads its own stretch of the source clip and never reads the take before it, so
+the page asks for `tailOnly` and the take stays where it is: about 2 MB a part
+rather than the whole video twice over. The two files are named after the run
+that made them (`tail_<prompt id>`), not its clip, because ComfyUI reuses clip
+names once its output folder is cleared. A run with no tail — ComfyUI restarted
+and forgot it — answers null, and the next part runs without the held frames. A
+tail that is there but could not be copied is an error, which pauses the chain
+for Resume rather than leaving a visible join.
 
 ## Character swap
 

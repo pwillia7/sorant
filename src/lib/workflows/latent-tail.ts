@@ -25,7 +25,9 @@ import { TAIL_AUDIO, TAIL_FRAMES, TAIL_TOKENS } from "./h3-spec";
  * 2. **Loading.** The Extend hand-off copies both files into ComfyUI's input
  *    directory beside the clip, named after it — see {@link tailFileFor} — and
  *    minimax-h3-extend.ts freezes them at the start of the new segment under a
- *    denoise mask.
+ *    denoise mask. A continuous part of a long Remix takes the files alone: it
+ *    loads its own stretch of the source clip and never reads the take before —
+ *    see {@link tailBaseFor}.
  *
  * A clip with no tail — an upload, a run from before this existed, an upscale —
  * extends the old way, from its last frame.
@@ -47,6 +49,13 @@ export type TailPart = "video" | "audio";
 export function tailFileFor(clipRef: string, part: TailPart): string {
   return `${clipRef}.${part}.latent`;
 }
+
+/**
+ * What a tail handed on without its clip is named after: the run it came from.
+ * That is unique where a clip's filename is not — ComfyUI counts those up from
+ * what is in its output folder, so clearing the folder starts them again.
+ */
+export const tailBaseFor = (promptId: string): string => `tail_${promptId}`;
 
 /**
  * The nodes that save a run's tail, reading the sampler's output.

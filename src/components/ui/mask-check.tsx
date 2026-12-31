@@ -3,7 +3,7 @@
 import { ScanEye } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { StatusPayload } from "@/app/api/status/route";
-import { api, ApiError, withToken } from "@/lib/client";
+import { api, ApiError, stopRun, withToken } from "@/lib/client";
 import {
   CHECK_RECOVERED_COLOR,
   CHECK_SECONDS_PARAM,
@@ -66,6 +66,8 @@ export function MaskCheck({
   const keyRef = useRef(key);
   keyRef.current = key;
 
+  /** While a cancel is being answered nothing is taken: it may still win. */
+  const cancelling = useRef(false);
   useEffect(() => {
     if (!promptId) return;
     let stopped = false;
@@ -82,6 +84,7 @@ export function MaskCheck({
       try {
         const status = await api<StatusPayload>(`/api/status?${new URLSearchParams({ promptId })}`);
         if (stopped) return;
+        if (cancelling.current) return void setTimeout(poll, POLL_MS);
         if (status.state === "done") {
           const output = status.outputs[0];
           if (!output) return finish("The check finished without a clip.");
@@ -121,11 +124,16 @@ export function MaskCheck({
   };
 
   const cancel = async () => {
-    if (!promptId) return;
-    const id = promptId;
+    if (!promptId || cancelling.current) return;
+    cancelling.current = true;
+    const answer = await stopRun(promptId);
+    cancelling.current = false;
+    // One that had just finished is taken by the poll.
+    if (answer === "nothing") return;
+    if (answer !== "stopped") return setError(answer.error);
     setPromptId(null);
     setStage("idle");
-    await api("/api/cancel", { method: "POST", body: JSON.stringify({ promptId: id }) }).catch(() => undefined);
+    setError(null);
   };
 
   const busy = stage !== "idle";

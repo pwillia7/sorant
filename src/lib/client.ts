@@ -2,6 +2,8 @@
 
 /** Browser-side wrapper around this app's own API. Never talks to ComfyUI. */
 
+import { NOT_QUEUED_HEADER } from "@/lib/not-queued";
+
 const TOKEN_KEY = "video-studio-token";
 
 export class ApiError extends Error {
@@ -10,6 +12,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly field?: string,
     readonly detail?: unknown,
+    /** The run this was the answer to is known not to have been queued. */
+    readonly notQueued = false,
   ) {
     super(message);
     this.name = "ApiError";
@@ -65,10 +69,30 @@ export async function api<T>(
       response.status,
       body.field,
       body.detail,
+      response.headers.has(NOT_QUEUED_HEADER),
     );
   }
 
   return (await response.json()) as T;
+}
+
+/**
+ * Stop a run that is not a job: a picture tool's, or a search's. Says why when
+ * it may still be going. "nothing" is ComfyUI having none to stop, most often
+ * because it has just finished, so its status is the thing to go by.
+ */
+export async function stopRun(promptId: string): Promise<"stopped" | "nothing" | { error: string }> {
+  try {
+    const { cancelled } = await api<{ cancelled: boolean }>("/api/cancel", {
+      method: "POST",
+      body: JSON.stringify({ promptId }),
+      signal: AbortSignal.timeout(35_000),
+    });
+    return cancelled ? "stopped" : "nothing";
+  } catch (cause) {
+    const why = cause instanceof ApiError ? cause.message : "The server did not answer.";
+    return { error: `Could not cancel it, so it is still being followed: ${why}` };
+  }
 }
 
 /** Attach the token to a media URL, since <video src> cannot send headers. */

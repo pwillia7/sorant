@@ -193,9 +193,30 @@ order. Each carries its own progress, queue position and cancel button.
 *global* interrupt in ComfyUI — it kills whatever happens to be executing,
 which with a queue may not be the job you cancelled. Newer ComfyUI has
 `POST /api/jobs/{id}/cancel`, which handles either state in one idempotent
-call; older builds fall back to de-queueing *and* interrupting with an explicit
-`prompt_id`, both of which are no-ops when they do not apply. Either way
-nothing else in the queue is touched.
+call. Older builds answer 200 to a removal or an interrupt whether or not it did
+anything, so there the queue is read first to know which one applies, and again
+after a removal, in case the run started in between. Before 0.3.57 ComfyUI
+ignores the `prompt_id`, so a running prompt on one of those is refused rather
+than interrupted. Either way nothing else in the queue is touched.
+
+**A cancel is a request, not a result.** The job stays in flight and polled,
+with the request noted on it (`Job.cancelRequest`), until ComfyUI's own answer
+says how it ended:
+
+| What comes back | The job |
+| --- | --- |
+| Interrupted, or no record of it (a queued run taken out leaves none) | Cancelled |
+| Finished first | Done, with its result |
+| The cancel failed, timed out, or found nothing to stop | Still followed, with the reason and Cancel offered again |
+| Accepted, but still going after 90 seconds | The same |
+
+A run someone cancelled is never taken for a lost one, so nothing sends it again.
+
+**Nothing replaces a run until that run has ended.** `cancel` answers `accepted`,
+`refused`, `failed`, `pending` or `ended`, and only `ended` says it is over. Redo
+and Re-queue use `endRun`, which waits until it is, and send nothing if it may
+still be going. A clip that finishes while being cancelled is kept. A scene
+someone stopped is not put back after a gateway failure either.
 
 **Progress is an estimate, and the API cannot do better.** A running job in
 ComfyUI's HTTP API reports only its id, status, priority and creation time —
@@ -204,11 +225,18 @@ which Vercel functions cannot proxy. So the remaining-time readout is the
 median render time of that workflow's last few runs on this device, measured
 from when rendering *started* rather than when the job was queued.
 
-**History is kept per device** in `localStorage`, with each run's prompt,
+**A poll reads the queue once, and history only for what is not in it.** ComfyUI
+moves a prompt from running to its history in one step, so a run that is in the
+queue has no result to look up, and any number of live runs cost one request per
+25. What is missing from the queue is looked up afterwards, eight at a time. A
+batched run between passes is found in the queue by its name; only one with
+nothing left there needs the recent history, which is a couple of megabytes, and
+the runs in one request share that read. Nothing is kept between requests.
+
+**History is kept per device** in IndexedDB, with each run's prompt,
 settings and result. Only the *reference* is stored, never the video: the file
 stays on the ComfyUI box and streams through `/api/media` on demand. Storing
-media here would exhaust the few megabytes localStorage allows after a couple of
-clips. The trade is that an entry stops playing if ComfyUI's output directory is
+media here would run to gigabytes in an afternoon. The trade is that an entry stops playing if ComfyUI's output directory is
 cleared.
 
 **The limit is 2 million characters of history, not a number of runs.** A run is
@@ -220,13 +248,9 @@ prompts and you keep fewer of them, rather than getting a broken write. Anything
 still queued or running is kept regardless, because its entry is the only record
 of what to poll and what to cancel.
 
-Characters rather than bytes, because that is the unit that matters. An origin
-gets about 5MB, but browsers meter it in UTF-16 — two bytes a character — so the
-real ceiling is nearer 2.5M characters for everything this app stores. A budget
-written as "5MB" would ask for roughly twice the quota and simply be refused.
-Unlimited is not on the table either: `localStorage` writes are synchronous and
-throw past the quota, and a cap is what keeps the failure "the oldest entries
-went" rather than "history silently stopped saving".
+The number dates from when all of this was one `localStorage` value, and is kept
+because a list of that size still draws quickly and still fits if someone goes
+[back a version](#rolling-back-the-storage).
 
 Compute is no longer an argument against a long history, though it used to be.
 This blob was stringified on every poll tick, so its size was paid every 1.5
@@ -281,15 +305,23 @@ than dropping values someone is trying to reconstruct from — and the button is
 withheld entirely when that workflow is no longer registered, since there would
 be nothing to load into.
 
-Active jobs are polled in **one batched request** regardless of how many are in
-flight — `/api/status?promptIds=a,b,c` reads the queue once and resolves every
-id against it, so a deep queue does not multiply load on the GPU box.
+Active jobs are polled in **batches of 25** — `/api/status?promptIds=a,b,c`
+reads the queue once and resolves every id against it, so a deep queue does not
+multiply load on the GPU box. The route refuses more than 25 rather than cutting
+the list short; `askStatuses` in `status-query.ts` does the splitting, for polls
+and rechecks alike. A batch that fails costs only its own jobs that tick. An id
+whose lookup failed is listed in `unanswered` and left out of `statuses`: that
+is not `unknown`, which means ComfyUI looked and has no record.
+
+**How a run ended is read before what it left.** A loader reports the clip it
+read as an output, so an interrupted run always had "a file". Only what a run
+saved counts as its result; a preview does where the graph saves nothing.
 
 **A job is given up on if the connection goes, rather than polled forever.**
 Failed status checks are retried with a backoff, and once there have been at
 least three in a row spanning at least 45 seconds — roughly a minute in practice,
-either way — every job in flight is marked failed and sent a cancel. Both
-conditions are needed: a refused connection answers instantly, so a count alone
+either way — every job in flight is marked failed. One answer about any job
+resets that. Both conditions are needed: a refused connection answers instantly, so a count alone
 would kill a good render over a few seconds of nothing, while an unreachable host
 is usually blackholed rather than refused, and a single check then burns the
 route's whole 20-second ComfyUI timeout, which is not evidence of anything yet.
@@ -306,7 +338,7 @@ ComfyUI restarts, so asking again is the whole recovery. `recheckLost` in
 `use-jobs.ts` does it on load and each time the header's health check goes from
 unreachable to reachable, for every lost run of any kind: music, video, image,
 edit, upscale. A lost run is one given up on this way, or marked `unknown`. Up to
-the 100 newest are checked, 25 to a request. What ComfyUI says replaces the lost
+the 100 newest are checked; runs asked about by id are all checked. What ComfyUI says replaces the lost
 state (`applyRecheck` in `jobs.ts`):
 
 - **Finished:** the run gets its outputs, stamped with ComfyUI's own finish
@@ -322,8 +354,10 @@ run on demand and says so when ComfyUI has no record of it.
 A run is only gone for good when ComfyUI restarted before it was asked about.
 The music video goes one step further for its own scenes and upscales: it finds
 their files on the box (`src/lib/music-video/recover.ts`). It still asks by
-prompt id first, and resends a lost upscale only when ComfyUI has no record of
-it, so a render still running is never sent twice.
+prompt id first, and resends a lost upscale only when ComfyUI says it has no
+record of it and the search for its file came back empty. A question that failed
+or timed out is asked again after 30 seconds, never taken for a no, so a render
+still running is not sent twice.
 
 **Desktop notifications.** The bell in the header opts in (the permission prompt
 has to be tied to a click, which is why it is a button). Each finished or failed
@@ -338,6 +372,129 @@ Browsers also throttle timers in hidden tabs — to roughly once a minute after 
 few minutes — so a notification can lag the actual finish by up to that long.
 The poll fires immediately on `visibilitychange`, so the moment you look at the
 tab the state is correct regardless.
+
+## Projects, tabs and what may be sent
+
+A long video, a swap, a music video or a multi-scene video is a **project**: it
+sends many runs over hours, some of them by itself. `src/lib/app-store.ts` keeps
+the history and the projects, `src/lib/project-ledger.ts` says what a project
+records, and `src/hooks/use-project.ts` is the only thing that sends for one.
+
+**What a project has sent is its own record, not the history's.** Each keeps,
+per part (`scene:3`, `upscale:3`, `join`):
+
+| On the project | Meaning |
+|---|---|
+| nothing | Never sent. The only state anything is sent from by itself. |
+| `sending`, stage `preparing` | A tab has claimed it and is making the hand-off. Nothing has gone. |
+| `sending`, stage `sent` | The request has left under an id already on record. |
+| `sending`, stage `uncertain` | No answer came and ComfyUI does not know the id. Only a person sends it again. |
+| `runs[promptId]` | Accepted, with how it is going and its files: running, done, failed or forgotten. |
+| `attempts` | How often it was asked for again. An older attempt's runs no longer count. |
+
+So clearing the history, deleting a day or running out of room changes what is
+listed and nothing else. A run a project still needs is marked `removed` rather
+than deleted, and goes once the project is put away.
+
+**Any number of tabs may be open.** Changes are IndexedDB transactions on single
+records, and the browser runs those one at a time: the tab whose claim is in the
+record sends, the others see it taken. A `BroadcastChannel` tells tabs to read a
+record again and decides nothing. A tab that closes while preparing loses its
+claim after 45 seconds; one that closes after sending leaves the id, which any
+tab asks `/api/status` about.
+
+**After every wait, the project is read again.** Stop, Clear, Redo and a new
+project all change it, so a hand-off that comes back late finds its claim gone
+and sends nothing, and a run accepted late is cancelled rather than attached.
+Clear is the exception for renders: those already sent finish into the library.
+
+**A tab that is behind cannot undo what another knows.** Stop reads what is going
+after it has been stored, and marks a claim still on its way `unwanted`, so
+whichever tab hears it was accepted cancels it. A run known to have arrived
+never goes back to being sent, and tidying up deletes a record only if it is
+still as that tab saw it (`mergeJob` and `applyOp` in `app-store.ts`).
+
+**This is not exactly-once.** The browser chooses the run's id and saves it
+before sending, so a lost answer can be asked about. But ComfyUI does not refuse
+an id it has seen, and forgets its queue when it restarts. What is left:
+
+- ComfyUI takes a run and restarts, or has its history cleared, before anyone
+  asks. The part shows as *not confirmed*, and Resume or Render may make it twice.
+- A new plan for a music video or multi-scene video is accepted and the tab
+  closes before the project is saved. The plan is in the library, with no
+  project; press Plan again.
+- A project is cleared and its tab closes with a request on the way. The run
+  carries on, and turns up in the library.
+- A tab closes while preparing an automatic join. It is not tried again by
+  itself; the Join button is there.
+
+**With no storage** — some private windows, blocked site data — a banner says so,
+everything lives in the one tab, and projects brought from the old storage are
+held until someone presses Resume. When a save fails, the banner says that, no
+project sends anything, and it is tried again every five seconds.
+
+### Rolling back the storage
+
+Up to 0.45.4 all of this was in `localStorage` (`sorant-jobs`,
+`sorant-clip-chain`, `sorant-long-swap`, `sorant-voice-chain`,
+`sorant-music-video`, `sorant-multi-scene`). The first load of a later version
+copies it to IndexedDB, reads it back, and only then removes those keys. Running
+it again does nothing, including when a tab still on the old version writes its
+copy back. The original text is kept.
+
+Parts that history cannot account for come over as *not confirmed*, and that
+project paused: the old record cannot tell a part never sent from one cleared.
+
+To go back to 0.45.4 or earlier **with everything made since**, before deploying
+the older version:
+
+1. Close every tab of the app but one, and let anything being sent settle.
+2. In that tab's console, run `await sorantStorage.backUp()`. It downloads a
+   file with everything in it: every run, project, star and lineage.
+3. Run `await sorantStorage.rollBack()`. It writes everything or nothing, reads
+   it back, and says how many runs and projects are there. Chains come back
+   paused, since that version sends any part it finds no job for: check the
+   history before pressing Resume.
+4. Close the tab, deploy the older version, open it.
+
+Each browser has its own storage, so each needs this.
+
+**It refuses, and changes nothing,** when a run or a part is still being sent,
+when `localStorage` will not take all of it, when another tab changes something
+meanwhile, or when the history is over the 2 MB the older version keeps, since
+that one drops the rest as it opens. The message says which. Clearing runs from
+the library, or starting over a finished project, makes room. IndexedDB keeps
+everything throughout, rolled back or not.
+
+**Coming forward again** takes what the older version changed: runs it made,
+starred or cleared, and projects it moved on or put away. Whatever still reads
+as it was written stays as this version had it, and a history that is missing or
+unreadable is not taken for an empty one. The older version may itself drop its
+oldest runs if it makes enough new ones. How everything was before the rollback
+is kept, and is in the file `backUp()` makes, under `beforeRollBack`.
+
+**To restore a backup,** run `await sorantStorage.restore()` and choose the file
+at the top of the page. It adds the runs and projects this browser does not
+have and overwrites nothing; a project's place must be free (**Start over**).
+Projects come back held, so nothing renders until someone presses Resume or
+Render. To restore from before a rollback, save the `beforeRollBack` part as a
+file of its own first.
+
+If the older version is already deployed, or the newer one will not load, the
+original text can be put back by hand from the console on the same address,
+**without** what was made since:
+
+```js
+const open = indexedDB.open("sorant");
+open.onsuccess = () => {
+  const all = open.result.transaction("meta").objectStore("meta").getAll();
+  all.onsuccess = () => {
+    const first = all.result.filter((row) => row.key.startsWith("backup:"))[0];
+    for (const [key, text] of Object.entries(first.raw)) localStorage.setItem(key, text);
+    location.reload();
+  };
+};
+```
 
 ## ComfyUI-Login authentication
 
@@ -432,6 +589,12 @@ and then to localhost — which is what `next dev` wants anyway.
 | `pnpm dev` | Dev server |
 | `pnpm build` | Production build |
 | `pnpm typecheck` | `tsc --noEmit` |
+| `pnpm test` | How jobs are cancelled, polled and recovered, and how projects are stored, shared between tabs and carried on, against a mocked ComfyUI. Needs nothing but this repo. |
+| `pnpm check:release` | Every check that needs no GPU, key or network: types, workflows, tests, a build and a real browser, in about half a minute. Writes `bench-results/release/report.html`. See [Checking a release](#checking-a-release). |
+| `pnpm test:browser` | The build and the browser tests alone. Once, first: `pnpm exec playwright-core install chromium-headless-shell`. |
+| `pnpm bench:gpu` | Times real renders on the ComfyUI machine. Says what it would do and contacts nothing; `--preflight` asks whether it could run now, `--yes` renders. See [Checking a release](#checking-a-release). |
+| `pnpm bench:traffic` | What polling, hand-offs and large files cost: requests by endpoint, bytes each way, time and peak memory. Synthetic, against a stand-in on this machine; it refuses to reach anything else. The memory half needs Linux. `--json <file>` keeps the numbers. To compare with an older version, copy `scripts/bench-traffic.ts` and `scripts/lib/local-only.ts` into a checkout of it. |
+| `pnpm eval:directors` | Compares two candidate rewrites of the H3 directors with the ones the app uses, over 15 synthetic cases, and writes a report to `bench-results/directors/report.html`. Nothing leaves this machine unless you add `--live gateway` or `--live local` and `--yes`. See [Trying other director wording](prompt-rewrite.md#trying-other-director-wording). |
 | `pnpm check:workflows` | Validate param→graph mappings. Needs nothing but this repo. |
 | `pnpm check:nodes` | Ask your ComfyUI whether it has the classes and models the graphs name, whether it holds a gateway key, and whether every offered rewrite model is still in the catalog. Needs `COMFY_URL`. |
 | `pnpm sync:models` | Rebuild the rewrite-model list from the gateway's live catalog. Also runs before every `pnpm build`. |
@@ -490,7 +653,7 @@ anything until there is one.
   be done. Real progress would need an SSE relay that opens a WS server-side —
   workable, but it inherits the function timeout ceiling, which is why polling
   is the default.
-- **History is per device.** It lives in `localStorage`, so it does not follow
+- **History is per device.** It lives in the browser's IndexedDB, so it does not follow
   you between desktop and phone. Making it portable would mean real storage
   (Vercel Blob) and a decision about retention.
 - **A music track's length is not something you set.** The slider is a ceiling
@@ -513,3 +676,40 @@ places: `.claude/skills/setup/` and `.agents/skills/setup/`. Agents agree on the
 both, Claude Code reads only the first. The two copies differ only in Claude
 Code's `user_invocable` line. Correct the runbook, not the skills; they are
 pointers.
+
+## Checking a release
+
+**`pnpm check:release`** is the offline half. Each check runs with your
+addresses and keys taken out of its environment, and under
+`scripts/lib/no-egress.cjs`, which refuses any connection off this machine and
+lists it in the report. The tests talk to `tests/support/comfy-server.ts`, a
+ComfyUI on a local port that queues, fails, drops the line and restarts when a
+test says so.
+
+The browser tests (`tests/browser/`) drive the built app in Chromium. The
+page's clock moves only when a test moves it, and every test has a browser
+profile of its own.
+
+**`pnpm bench:gpu`** is the half that needs the machine: Windows and an NVIDIA
+card. Run it there, or name the machine with `--ssh <alias>`. It is never part
+of CI or of `check:release`, which only shows its last result.
+
+- **It will not start, and stops,** if Plex is streaming, Qwen or another
+  program is using the card, a run it did not queue is waiting, or it cannot
+  find out. With Plex running, set `PLEX_TOKEN` so it can ask.
+- **ComfyUI is the Python process listening on the port** it says it uses,
+  started by the script it says. Any other program on the card counts as busy,
+  and so do missing counters or over 2 GB of its memory that no program accounts
+  for.
+- **It changes nothing.** It queues its own runs one at a time and cancels only
+  those: by the id ComfyUI gave, or by the client id it sent when no answer came.
+  When it cannot tell, it cancels nothing and says so. It does not unload models, restart ComfyUI or clear a queue.
+- **It costs nothing.** Prompts go as written, so no director runs.
+- **It stops** on running out of memory, after 20 runs, an hour, or 12 minutes
+  on one run. `--max-jobs` and `--minutes` change the first two.
+- **Times are compared** only with a baseline (`--save-baseline`) from the same
+  card, driver, power limit, ComfyUI, PyTorch and switches, and the same graph.
+  Fewer than three runs a side is called too few.
+
+It uses Voice swap rather than Upscale: RTX upscaling has left ComfyUI hanging,
+and a benchmark that may not restart it should not risk that.

@@ -51,6 +51,12 @@ export interface RecoveryResult {
   lost: number;
   /** How many of those are lost still. */
   stillMissing: number;
+  /**
+   * The runs whose files could not be looked for, because the lookup failed.
+   * They may well have one: counted in `stillMissing`, but no reason to render
+   * them again.
+   */
+  unchecked: string[];
 }
 
 /** The scenes of a project whose runs this device lost track of, in the order they were sent. */
@@ -70,7 +76,7 @@ export async function recoverScenes(
 ): Promise<RecoveryResult> {
   const byId = new Map(jobs.map((job) => [job.promptId, job]));
   const missing = lostScenes(project, (id) => byId.get(id));
-  if (missing.length === 0) return { found: {}, lost: 0, stillMissing: 0 };
+  if (missing.length === 0) return { found: {}, lost: 0, stillMissing: 0, unchecked: [] };
   const lost = project.scenes
     .map((scene) => (scene.promptId ? byId.get(scene.promptId) : undefined))
     .filter((job): job is Job => job !== undefined && (lostTrackOf(job) || job.recovered === true))
@@ -146,6 +152,7 @@ export async function recoverScenes(
     found,
     lost: missing.length,
     stillMissing: missing.filter((job) => !found[job.promptId]).length,
+    unchecked: [],
   };
 }
 
@@ -172,9 +179,16 @@ export async function recoverUpscales(
   const byId = new Map(jobs.map((job) => [job.promptId, job]));
   const missing = lostUpscales(project, (id) => byId.get(id));
   const found: RecoveryResult["found"] = {};
+  const unchecked: string[] = [];
   for (const job of missing) {
     const query = new URLSearchParams({ run: job.runKey ?? "" });
-    const { files } = await api<{ files: OutputFile[] }>(`/api/outputs?${query}`);
+    let files: OutputFile[];
+    try {
+      ({ files } = await api<{ files: OutputFile[] }>(`/api/outputs?${query}`));
+    } catch {
+      unchecked.push(job.promptId);
+      continue;
+    }
     if (files.length === 0) continue;
     found[job.promptId] = {
       outputs: files.map(({ url, filename, subfolder, type }) => ({ url, filename, subfolder, type })),
@@ -185,5 +199,6 @@ export async function recoverUpscales(
     found,
     lost: missing.length,
     stillMissing: missing.filter((job) => !found[job.promptId]).length,
+    unchecked,
   };
 }

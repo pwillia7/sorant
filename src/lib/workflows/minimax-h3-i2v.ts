@@ -10,7 +10,6 @@ import {
   durationParam,
   lookBlock,
   lookParam,
-  IMAGE_DIRECTOR,
   h3Patches,
   h3ContentLora,
   h3StepSampler,
@@ -20,6 +19,7 @@ import {
   samplingParams,
   type MinimaxNodeIds,
 } from "./minimax-common";
+import { IMAGE_DIRECTOR } from "./minimax-directors";
 
 /**
  * MiniMax H3 image-to-video, with audio. Exported from ComfyUI verbatim.

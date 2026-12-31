@@ -34,7 +34,7 @@ export const MAX_SCRIPT_LINES = 6;
 
 /**
  * The numbers the meter warns at — the director's own dialogue budget, so the
- * form and the director agree. See `LENGTH_RULES` in minimax-common.ts for
+ * form and the director agree. See `LENGTH_RULES` in minimax-directors.ts for
  * where they come from.
  */
 export const SCRIPT_WORDS_PER_15S = 20;

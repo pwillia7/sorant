@@ -38,13 +38,16 @@ import { workflowIcon } from "@/components/workflow-icons";
 import { UpdateBadge, useUpdates } from "@/components/update-badge";
 import { StatusPanel } from "@/components/status-panel";
 import { SorantMark } from "@/components/sorant-logo";
+import { useDirectorChoice } from "@/hooks/use-director-choice";
 import { useJobs } from "@/hooks/use-jobs";
+import { openAppStore } from "@/lib/app-store";
 import { useMusicVideo } from "@/hooks/use-music-video";
 import { useLongSwap } from "@/hooks/use-long-swap";
 import { useClipChain, VOICE_CHAIN_STORAGE_KEY } from "@/hooks/use-clip-chain";
 import { chainApplies } from "@/lib/workflows/chain";
 import { useCompat } from "@/hooks/use-compat";
 import { isActive, isRerunnable, isRetryable, lostTrackOf, type Job } from "@/lib/jobs";
+import { handedOffValues } from "@/lib/clip-handoff";
 import { restoreFrom } from "@/lib/restore";
 import { api, ApiError, getToken } from "@/lib/client";
 import {
@@ -56,15 +59,9 @@ import {
   hydratePatches,
   hydrateStrengths,
   hydrateTurbo,
-  readStoredDirectorEngine,
-  readStoredLocalDirector,
   readStoredLowVram,
-  readStoredRewriteModel,
-  writeStoredDirectorEngine,
-  writeStoredLocalDirector,
   writeStoredLowVram,
   writeStoredParams,
-  writeStoredRewriteModel,
   writeStoredAlternateBase,
   writeStoredLora,
   writeStoredTier,
@@ -76,7 +73,6 @@ import { workflowLabel } from "@/lib/workflows/modes";
 import { QualityFold, runSummary } from "./run-bar";
 import { formatEstimate, runEstimate } from "@/lib/workflows/estimate";
 import { CHAIN_OVER_SECONDS, estimateScale, SPLIT_OVER_SECONDS, SPLIT_SHOTS_PARAM } from "@/lib/workflows/slices";
-import type { DirectorEngine } from "@/lib/workflows/local-director";
 import { REWRITE_MODEL } from "@/lib/workflows/rewrite-model";
 import {
   compactReferenceSlots,
@@ -95,16 +91,8 @@ import {
 
 interface ConfigPayload {
   authRequired: boolean;
-  generationTimeoutSeconds: number;
 }
 
-/**
- * What the note above the form says once a file has been loaded into it. The
- * hand-offs leave the form in genuinely different states — Remix arrives with
- * the source's prompt in place, Extend arrives wanting a new one, Create video
- * arrives with a reference that is not the picture — so the note has to say
- * which of them happened.
- */
 /**
  * What a long Character swap's segments are joined with. The stitch is a
  * tool, so it is not in the list the browser is sent (see the workflows
@@ -131,6 +119,13 @@ const VOICE_JOIN: WorkflowSummary = {
   patches: [],
 };
 
+/**
+ * What the note above the form says once a file has been loaded into it. The
+ * hand-offs leave the form in genuinely different states — Remix arrives with
+ * the source's prompt in place, Extend arrives wanting a new one, Create video
+ * arrives with a reference that is not the picture — so the note has to say
+ * which of them happened.
+ */
 const CLIP_NOTICE: Record<ClipAction, { verb: string; detail: string }> = {
   musicvideo: {
     verb: "Making a music video for",
@@ -175,49 +170,6 @@ const CLIP_NOTICE: Record<ClipAction, { verb: string; detail: string }> = {
   },
 };
 
-/**
- * What a clip already showed, for a destination with a `storyParam`: the story
- * its own run was given, if it was made by that same hand-off, and then the
- * prompt that made it. So the third Extend in a chain still knows the first
- * prompt, not only the second.
- *
- * The earlier story counts only where that run's tail named its source — the
- * rule the workflow itself reads it by. A run on an upload kept whatever was
- * left in the hidden box, which describes some other clip.
- *
- * Over the control's limit, the first prompt is kept — it is the one that says
- * who and where — and the oldest Extend lines after it go.
- */
-function storySoFar(
-  job: Job,
-  target: WorkflowSummary,
-  storyParam: string,
-): string {
-  const { sourceParam, carriedParam } = target.clipTarget ?? {};
-  const resolved = job.resolved ?? {};
-  const earlier =
-    sourceParam &&
-    carriedParam &&
-    resolved[sourceParam] &&
-    resolved[carriedParam] === resolved[sourceParam]
-      ? resolved[storyParam]
-      : undefined;
-  const lines = [
-    ...(typeof earlier === "string" ? earlier.split("\n") : []),
-    job.prompt,
-  ]
-    .map((line) => line.trim())
-    .filter(Boolean);
-
-  const param = target.params.find((p) => p.id === storyParam);
-  const max = param && "maxLength" in param ? param.maxLength : undefined;
-  while (max && lines.length > 2 && lines.join("\n").length > max) {
-    lines.splice(1, 1);
-  }
-  const story = lines.join("\n");
-  return max ? story.slice(0, max) : story;
-}
-
 type Boot =
   | { kind: "loading" }
   | { kind: "locked" }
@@ -225,7 +177,6 @@ type Boot =
   | {
       kind: "ready";
       workflows: WorkflowSummary[];
-      timeoutSeconds: number;
       problems?: string[];
     };
 
@@ -235,7 +186,8 @@ export function Studio() {
   const load = useCallback(async () => {
     setBoot({ kind: "loading" });
     try {
-      const config = await api<ConfigPayload>("/api/config");
+      // The library and the projects are read as Workbench mounts.
+      const [config] = await Promise.all([api<ConfigPayload>("/api/config"), openAppStore()]);
       if (config.authRequired && !getToken()) {
         setBoot({ kind: "locked" });
         return;
@@ -250,7 +202,6 @@ export function Studio() {
         kind: "ready",
         workflows,
         problems,
-        timeoutSeconds: config.generationTimeoutSeconds,
       });
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
@@ -349,39 +300,17 @@ function Workbench({
    */
   const [lowVram, setLowVram] = useState(readStoredLowVram);
 
+  const director = useDirectorChoice(workflows, compat?.localDirectors ?? null);
+  const { runDirector, rewriteModel } = director;
+
   /**
-   * Where the prompt rewrite runs, and on which local model when it is the
-   * ComfyUI machine. For every workflow at once, like `lowVram`: it is about
-   * the setup rather than the shot. See local-director.ts.
-   *
-   * Until someone chooses, the local director — unless the machine has been
-   * asked and has no local model at all, when a run there could only fail.
-   * Before the machine answers it is local too: a run sent then that cannot
-   * find the file says so and names the way back.
-   *
-   * The model is the one chosen while the machine has it, and otherwise the
-   * best one it does have — a choice made against a machine that has since
-   * lost the file, or never had it, is not one a run can keep.
+   * Which LoRA each content switch is set to. Shared across workflows like the
+   * rest below: the list is the same list wherever it is offered.
    */
-  const [chosenEngine, setChosenEngine] = useState(readStoredDirectorEngine);
-  const [chosenLocalDirector, setLocalDirector] = useState(readStoredLocalDirector);
-  const installedDirectors = compat?.localDirectors ?? null;
-  const localDirector =
-    installedDirectors && !installedDirectors.includes(chosenLocalDirector)
-      ? (installedDirectors[0] ?? chosenLocalDirector)
-      : chosenLocalDirector;
-  const directorEngine: DirectorEngine =
-    chosenEngine ?? (installedDirectors?.length === 0 ? "gateway" : "local");
-  const onDirectorEngineChange = useCallback((engine: DirectorEngine) => {
-    setChosenEngine(engine);
-    writeStoredDirectorEngine(engine);
-  }, []);
-  const onLocalDirectorChange = useCallback((id: string) => {
-    setLocalDirector(id);
-    writeStoredLocalDirector(id);
-  }, []);
-  /** What a run sends for it: a model id on a local run, nothing otherwise. */
-  const runDirector = directorEngine === "local" ? localDirector : undefined;
+  const [lora, setLora] = useState(() => hydrateLora(workflows));
+
+  /** Which graded trigger phrase each LoRA is set to, by entry id. */
+  const [tier, setTier] = useState(() => hydrateTier(workflows));
 
   /**
    * How strong each switch that carries a strength is set. Keyed by patch id
@@ -389,15 +318,6 @@ function Workbench({
    * graph offering it — a strength found by eye on one is the answer on the
    * rest. Read lazily for the same reason as the modes above.
    */
-  /**
-   * Which LoRA each content switch is set to. Shared across workflows like the
-   * two below: the list is the same list wherever it is offered.
-   */
-  const [lora, setLora] = useState(() => hydrateLora(workflows));
-
-  /** Which graded trigger phrase each LoRA is set to, by entry id. */
-  const [tier, setTier] = useState(() => hydrateTier(workflows));
-
   const [strengths, setStrengths] = useState(() => hydrateStrengths(workflows));
 
   /**
@@ -420,47 +340,12 @@ function Workbench({
     writeStoredParams(valuesByWorkflow);
   }, [valuesByWorkflow]);
 
-  /**
-   * Which gateway model writes the briefs, for every workflow — set in the
-   * key's dialog beside where the rewrite runs, rather than on each form. Like
-   * the local model: about the setup rather than the shot, so a retry or a
-   * rerun goes out on today's choice and not the old run's. See `REWRITE_MODEL`.
-   *
-   * What it offers is the picker a workflow would have drawn: the live
-   * catalog's. Taken from a graph that shows its director a picture where
-   * there is one, since that is the list that says which models can see. A
-   * choice that list no longer has — retired since — falls back to the
-   * picker's default, as does no choice at all: the forms' stored values are
-   * the old default written back on every load, not something anyone chose.
-   */
-  const rewritePicker = useMemo(() => {
-    const pickers = workflows.flatMap((workflow) =>
-      workflow.params.flatMap((param) =>
-        param.id === REWRITE_MODEL && param.type === "select" ? [param] : [],
-      ),
-    );
-    return pickers.find((param) => param.options.some((option) => option.group)) ?? pickers[0];
-  }, [workflows]);
-  const [chosenRewriteModel, setChosenRewriteModel] = useState(readStoredRewriteModel);
-  const rewriteModel = useMemo(() => {
-    if (!rewritePicker) return undefined;
-    const offeredIds = new Set(rewritePicker.options.map((option) => option.value));
-    const candidate = [chosenRewriteModel, rewritePicker.default].find(
-      (id): id is string => typeof id === "string" && offeredIds.has(id),
-    );
-    return candidate ?? rewritePicker.options[0]?.value;
-  }, [rewritePicker, chosenRewriteModel]);
   // For runs started inside a control — the Create bar on a picture — so they
   // go out on the director a run from the form would. See run-director.tsx.
   const runDirectorContext = useMemo(
     () => ({ localDirector: runDirector, rewriteModel }),
     [runDirector, rewriteModel],
   );
-  const onRewriteModelChange = useCallback((id: string) => {
-    setChosenRewriteModel(id);
-    writeStoredRewriteModel(id);
-  }, []);
-
   useEffect(() => {
     writeStoredTurbo(turboByWorkflow);
   }, [turboByWorkflow]);
@@ -499,6 +384,12 @@ function Workbench({
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, [hasActive]);
+
+  /** What every run sends about the setup rather than the shot, however it was started. */
+  const setup = useMemo(
+    () => ({ lowVram, localDirector: runDirector, rewriteModel }),
+    [lowVram, runDirector, rewriteModel],
+  );
 
   const picked = useMemo(
     () => workflows.find((workflow) => workflow.id === selectedId),
@@ -812,8 +703,7 @@ function Workbench({
     async (job: Job, action: ClipAction) => {
       const target = clipWorkflows.get(action);
       if (!target?.clipTarget || sending) return;
-      const { sourceParam, carry, fresh, carriedParam, storyParam } =
-        target.clipTarget;
+      const { carriedParam } = target.clipTarget;
 
       const output = job.outputs[0];
       if (!output) return;
@@ -836,34 +726,10 @@ function Workbench({
           },
         );
 
-        setValuesByWorkflow((previous) => {
-          const next = {
-            ...(fresh ? defaultValuesFor(target) : previous[target.id]),
-            [sourceParam]: ref,
-            // Cleared when this clip has none, so an earlier clip's tail is
-            // not left in the slot. Extend would ignore it anyway — it only
-            // takes a tail named after the clip it is given.
-            ...(carriedParam ? { [carriedParam]: tail ?? "" } : {}),
-            ...(storyParam
-              ? { [storyParam]: storySoFar(job, target, storyParam) }
-              : {}),
-          };
-
-          // Carry across whatever this destination asked for, so the new run
-          // starts out matching the generation it came from rather than
-          // reverting to whatever was last used here.
-          for (const param of target.params) {
-            if (!carry?.includes(param.id)) continue;
-            const carried = job.resolved?.[param.id];
-            // A type mismatch means the source workflow used the id for
-            // something else — take the target's default over nonsense.
-            if (carried === undefined) continue;
-            if (typeof carried !== typeof param.default) continue;
-            next[param.id] = carried;
-          }
-
-          return { ...previous, [target.id]: next };
-        });
+        setValuesByWorkflow((previous) => ({
+          ...previous,
+          [target.id]: handedOffValues(job, target, previous[target.id], { ref, tail }),
+        }));
 
         setSelectedId(target.id);
         setClipNotice({
@@ -906,14 +772,14 @@ function Workbench({
       );
       if (!target) return null;
 
-      const restored = restoreFrom(job, target);
+      const { values: kept, ...restored } = restoreFrom(job, target);
 
       // The seed is deliberately not restored. Reusing settings is how a take
       // gets varied; reproducing one exactly is a separate act with its own
       // button on the result, and rolling the seed back here would silently
       // pin every rerun to the old noise. Retry wants the opposite and keeps
       // it — see `retry`.
-      const values = { ...restored.values };
+      const values = { ...kept };
       for (const param of target.params) {
         if (param.type === "seed") values[param.id] = param.default;
       }
@@ -1047,9 +913,9 @@ function Workbench({
         ? workflows.find((workflow) => workflow.clipTarget?.action === "upscale")
         : undefined,
       values,
-      modes: { ...modes, lowVram, localDirector: runDirector, rewriteModel },
+      modes: { ...modes, ...setup },
       jobs,
-      online: health?.reachable === true && health.authorized !== false,
+      online: comfyOnline,
     };
   };
   const musicVideoKind = useMusicVideo(plannedOptions("music"));
@@ -1115,7 +981,7 @@ function Workbench({
       selected.slicedBy &&
       (clipSeconds > CHAIN_OVER_SECONDS || (values[SPLIT_SHOTS_PARAM] !== false && clipSeconds >= SPLIT_OVER_SECONDS))
     ) {
-      void longSwap.start(values, { ...modes, lowVram, localDirector: runDirector, rewriteModel });
+      void longSwap.start(values, { ...modes, ...setup });
       setClipNotice(null);
       showTab("result");
       return;
@@ -1123,16 +989,14 @@ function Workbench({
     // Remix's equivalent: a clip past one window goes as a chain of windows,
     // and so does a Voice swap on H3.
     if (selected.chain && chainApplies(selected.chain, values)) {
-      clipChain.start(values, { ...modes, lowVram, localDirector: runDirector, rewriteModel });
+      clipChain.start(values, { ...modes, ...setup });
       setClipNotice(null);
       showTab("result");
       return;
     }
     void jobs.submit(selected, values, {
       ...modes,
-      lowVram,
-      localDirector: runDirector,
-      rewriteModel,
+      ...setup,
       // Only meaningful on the workflow the clip was actually loaded into, and
       // only for the hand-off that put it there.
       derivedFrom:
@@ -1146,7 +1010,7 @@ function Workbench({
     // On a phone the run shows on the Result tab, and submitting from the
     // form would otherwise give no visible sign of anything happening.
     showTab("result");
-  }, [selected, values, jobs, clipSource, modes, lowVram, runDirector, rewriteModel, musicVideo, longSwap, clipChain]);
+  }, [selected, values, jobs, clipSource, modes, setup, musicVideo, longSwap, clipChain]);
 
   /**
    * Run a failed generation again, exactly as it was.
@@ -1183,17 +1047,10 @@ function Workbench({
       if (!target) return;
 
       setSubmittedFor(target.id);
-      const restored = restoreFrom(job, target);
-      void jobs.submit(target, restored.values, {
-        turbo: restored.turbo,
-        patches: restored.patches,
-        lora: restored.lora,
-        strengths: restored.strengths,
-        tier: restored.tier,
-        alternateBase: restored.alternateBase,
-        lowVram,
-        localDirector: runDirector,
-        rewriteModel,
+      const { values, ...restored } = restoreFrom(job, target);
+      void jobs.submit(target, values, {
+        ...restored,
+        ...setup,
         derivedFrom: job.derivedFrom,
         musicVideo: job.musicVideo,
       });
@@ -1202,7 +1059,7 @@ function Workbench({
       // as `submit`.
       showTab("result");
     },
-    [jobs, workflows, lowVram, runDirector, rewriteModel],
+    [jobs, workflows, setup],
   );
 
   /**
@@ -1229,15 +1086,8 @@ function Workbench({
 
       setSubmittedFor(target.id);
       void jobs.submit(target, values, {
-        turbo: restored.turbo,
-        patches: restored.patches,
-        lora: restored.lora,
-        strengths: restored.strengths,
-        tier: restored.tier,
-        alternateBase: restored.alternateBase,
-        lowVram,
-        localDirector: runDirector,
-        rewriteModel,
+        ...restored,
+        ...setup,
         derivedFrom: job.derivedFrom,
         musicVideo: job.musicVideo,
       });
@@ -1247,7 +1097,7 @@ function Workbench({
       // to see now, and it is on Result.
       showTab("result");
     },
-    [jobs, reuseSettings, lowVram, runDirector, rewriteModel],
+    [jobs, reuseSettings, setup],
   );
 
   /** Withheld where the workflow that made the run is no longer registered. */
@@ -1445,20 +1295,25 @@ function Workbench({
           <UpdateBadge info={updates.info} onOpen={() => setStatusOpen(true)} />
           <ConnectionPill health={health} onOpen={() => setStatusOpen(true)} update={updates.info?.latest?.version} />
           <RewriteKeyButton
-            engine={directorEngine}
-            onEngineChange={onDirectorEngineChange}
-            localDirector={localDirector}
-            onLocalDirectorChange={onLocalDirectorChange}
-            installedDirectors={installedDirectors}
-            rewritePicker={rewritePicker}
+            engine={director.engine}
+            onEngineChange={director.setEngine}
+            localDirector={director.localDirector}
+            onLocalDirectorChange={director.setLocalDirector}
+            installedDirectors={director.installed}
+            rewritePicker={director.rewritePicker}
             rewriteModel={rewriteModel}
-            onRewriteModelChange={onRewriteModelChange}
+            onRewriteModelChange={director.setRewriteModel}
           />
           <NotifyToggle />
           <PalettePicker />
           <ThemeToggle />
         </div>
       </header>
+      {jobs.storageProblem ? (
+        <p role="alert" className="border-b border-danger/60 bg-danger/5 px-3 py-2 text-[13px] leading-relaxed text-danger sm:px-5">
+          {jobs.storageProblem}
+        </p>
+      ) : null}
 
       <ConnectionNotice health={health} />
       {problems?.length ? (

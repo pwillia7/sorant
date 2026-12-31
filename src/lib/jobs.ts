@@ -8,9 +8,7 @@ import type { ParamValue } from "@/lib/workflows/types";
  * history.
  *
  * Only the reference is stored, never the video itself: the file lives on the
- * ComfyUI box and is streamed through /api/media on demand. localStorage holds
- * a few megabytes at best, so storing media here would blow the budget after a
- * couple of clips. The trade is that history entries go dead if ComfyUI's
+ * ComfyUI box and is streamed through /api/media on demand. The trade is that history entries go dead if ComfyUI's
  * output directory is cleared.
  */
 
@@ -144,6 +142,30 @@ export interface Job {
    * failed — it may well have finished on the box. See `lostTrackOf`.
    */
   lostContact?: boolean;
+  /**
+   * A cancel someone asked for that has not settled. The run stays in flight,
+   * and polled, until ComfyUI's own answer says how it ended: it may finish
+   * first, or the cancel may never have arrived. Gone once it has ended.
+   *
+   * - `pending`: asked, no answer yet.
+   * - `accepted`: ComfyUI took it. A running prompt still has to stop.
+   * - `failed`: it did not work, for the reason in `error`, and can be asked
+   *   for again. Kept because one that timed out may have landed all the same.
+   */
+  cancelRequest?: CancelRequest;
+  /**
+   * Taken out of the library while a project still on screen is built on it:
+   * no longer shown there, but followed and kept until the project is done
+   * with it. See `AppStore.isNeeded`.
+   */
+  removed?: boolean;
+  /**
+   * On its way to ComfyUI, and not known to have arrived. The record is made
+   * before the request, under the id the request asks for, so a tab that
+   * closes in between leaves something to ask ComfyUI about. Gone once
+   * ComfyUI is known to have it. Not shown in the library until then.
+   */
+  sending?: SendState;
   /** Its output was found on the box after the fact rather than reported. */
   recovered?: boolean;
   /**
@@ -156,12 +178,35 @@ export interface Job {
   estimatedSeconds: number | null;
 }
 
+/** See `Job.sending`. */
+export interface SendState {
+  /** Until when not having it means nothing: the request may still arrive. */
+  until: number;
+  /** ComfyUI was asked after that and has no record of it. */
+  absent?: boolean;
+  /** Cancelled before it was known to have arrived: stop it if it does. */
+  unwanted?: boolean;
+}
+
+/** See `Job.cancelRequest`. */
+export interface CancelRequest {
+  state: "pending" | "accepted" | "failed";
+  /** When it got to this state. */
+  at: number;
+  error?: string;
+}
+
 /** See `Job.musicVideo`. */
 export interface MusicVideoTag {
   projectId: string;
   part: MusicVideoPart;
   /** Which scene, from 0, for a scene take or a scene's upscale. */
   scene?: number;
+  /**
+   * Which attempt at its part this is, counted from 0: a redo or a resume
+   * starts the next. Absent is 0. See project-ledger.ts.
+   */
+  attempt?: number;
   /** The idea the video was planned from, as the entry's heading. */
   title?: string;
   /** How many scenes the video has, so the entry can say how far it has got. */
@@ -178,43 +223,20 @@ export interface MusicVideoTag {
 /** "voice": a long Character swap's sound, given a new voice once for both of its joins. */
 export type MusicVideoPart = "plan" | "scene" | "join" | "upscale" | "upscaled-join" | "voice";
 
-const STORAGE_KEY = "sorant-jobs";
+/** Where versions before IndexedDB kept the history. See app-store.ts. */
 
 /**
- * How much of `localStorage` the history may take, in characters of JSON.
+ * How much the library may take, in characters of JSON.
  *
- * A budget rather than a count of runs, because a run is not a fixed size and
- * the count was answering the wrong question. What is stored per generation is
- * its references and the settings it was made with — no media, see above — and
- * that comes to roughly 0.8–1.3KB for an ordinary prompt and about 17KB for one
- * written to the 8000-character limit. A flat cap of fifty was therefore
- * somewhere between 40KB and 800KB depending on how much people type, which is
- * to say it was not a storage limit at all; it was a guess that cost most users
- * their history at around 1% of what the browser would have held.
+ * A budget rather than a count of runs, because a run is not a fixed size:
+ * roughly 0.8–1.3KB for an ordinary prompt and about 17KB for one written to
+ * the 8000-character limit. At 2M that is around 1800 ordinary generations,
+ * and someone who writes enormous prompts keeps fewer.
  *
- * 2M characters is about as far as this can honestly go, and the reason is the
- * unit. An origin gets around 5MB, but browsers meter that in UTF-16 code
- * units — two bytes a character — so the real ceiling is nearer 2.5M
- * characters for everything this app stores, params included. A budget of
- * "5MB" would therefore ask for roughly twice the quota and be refused, which
- * is a worse failure than a smaller history: every write would fall down the
- * ladder in `writeJobs` before it stuck.
- *
- * At that size it holds around 1800 ordinary generations, and degrades the
- * right way — someone who writes enormous prompts keeps fewer of them rather
- * than getting a broken write.
- *
- * Compute is no longer the argument against a big history, but it was: this
- * blob used to be stringified on every poll tick, so its size was paid every
- * 1.5 seconds for as long as a render ran. A tick that changes nothing now
- * returns the same array and writes nothing at all — see the poll in
- * use-jobs.ts — so the cost is paid when something actually happens. What is
- * left is a parse on load, a few milliseconds at this size.
- *
- * Unlimited is not on the table whatever the compute: `localStorage` writes are
- * synchronous and block the main thread, and past the quota they throw. A cap
- * is what keeps the failure "the oldest entries went" instead of "history
- * silently stopped saving".
+ * Each run is a record of its own in IndexedDB, so this is no longer a storage
+ * limit the browser sets. It is what loading, rendering and comparing the
+ * whole list stays quick at, and what still fits localStorage's 5MB should
+ * someone go back a version (`AppStore.rollBack`).
  */
 const MAX_HISTORY_CHARS = 2_000_000;
 /** A job still unresolved after this long is not coming back. */
@@ -222,6 +244,28 @@ export const STALE_AFTER_MS = 24 * 60 * 60 * 1000;
 
 export function isActive(job: Job): boolean {
   return job.phase === "queued" || job.phase === "running";
+}
+
+/** Whether a cancel is under way: asked for, and not known to have failed. */
+export function isCancelling(job: Job): boolean {
+  return isActive(job) && job.cancelRequest !== undefined && job.cancelRequest.state !== "failed";
+}
+
+/**
+ * A run ended by the cancel someone asked for. The sign is either ComfyUI
+ * recording it as interrupted, or having no record of it: a prompt taken out
+ * of the queue before it started leaves none.
+ */
+export function cancelledJob(job: Job, now = Date.now()): Job {
+  return {
+    ...job,
+    phase: "cancelled",
+    queuePosition: null,
+    completedAt: now,
+    error: undefined,
+    lostContact: undefined,
+    cancelRequest: undefined,
+  };
 }
 
 export function isFavorite(job: Job): boolean {
@@ -275,7 +319,9 @@ export function lostTrackOf(job: Job): boolean {
  * outright: a finished run gets its outputs, a failed one its real error, and
  * one still queued or running goes back to being polled. An `unknown` answer
  * changes nothing — the run stays as it was, with its Try again button, and
- * the music video's file search is still there for it.
+ * the music video's file search is still there for it. Unless someone had
+ * cancelled it: then being gone is what they asked for, and it must not be
+ * taken for a lost run to send again.
  *
  * The finish time is ComfyUI's, held between submitting and now so another
  * machine's clock cannot put it somewhere impossible. The moment of asking
@@ -287,6 +333,9 @@ export function applyRecheck(
   now = Date.now(),
 ): Job {
   if (!status || !lostTrackOf(job)) return job;
+  if (job.cancelRequest && (status.interrupted || status.state === "unknown")) {
+    return cancelledJob(job, now);
+  }
   const cleared = {
     ...job,
     queuePosition: null,
@@ -301,6 +350,7 @@ export function applyRecheck(
       return {
         ...cleared,
         phase: "done",
+        cancelRequest: undefined,
         outputs: status.outputs,
         briefs: status.briefs ?? job.briefs,
         completedAt: finished,
@@ -309,6 +359,7 @@ export function applyRecheck(
       return {
         ...cleared,
         phase: "error",
+        cancelRequest: undefined,
         outputs: [],
         error: status.error ?? "The workflow failed while executing.",
         briefs: status.briefs ?? job.briefs,
@@ -335,6 +386,7 @@ export interface RecheckStatus {
   queuePosition: number | null;
   outputs: JobOutput[];
   error?: string;
+  interrupted?: true;
   briefs?: Record<string, string>;
   finishedAt?: number;
 }
@@ -474,9 +526,9 @@ export function notificationFor(job: Job): { title: string; body: string; tag: s
   return { title, body: about, tag: job.promptId };
 }
 
-export function readJobs(): Job[] {
+/** The history as a version before IndexedDB wrote it to localStorage. */
+export function parseStoredJobs(raw: string | null | undefined): Job[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as Array<Job & { remixOf?: string }>;
     if (!Array.isArray(parsed)) return [];
@@ -489,6 +541,19 @@ export function readJobs(): Job[] {
         job.derivedFrom === undefined && remixOf !== undefined
           ? { ...job, derivedFrom: remixOf }
           : job,
+      )
+      // The page that was waiting on this answer is gone.
+      .map((job) =>
+        job.cancelRequest?.state === "pending"
+          ? {
+              ...job,
+              cancelRequest: {
+                ...job.cancelRequest,
+                state: "failed" as const,
+                error: "The page closed before the cancel was answered. Cancel again if it is still going.",
+              },
+            }
+          : job,
       );
   } catch {
     return [];
@@ -496,7 +561,9 @@ export function readJobs(): Job[] {
 }
 
 /**
- * The newest entries that fit in the budget, plus anything still running.
+ * The newest entries that fit in the budget, plus anything still running and
+ * anything `needed`: the runs a project on screen is built on are not the
+ * library's to drop.
  *
  * A job in flight is not history: its entry is the only record of what to poll
  * and what to cancel, so losing it to a size limit would strand a render nobody
@@ -516,7 +583,11 @@ export function readJobs(): Job[] {
  * is worth more than the entries a knapsack would recover, given an entry would
  * have to be sixty times the usual size for the two to differ.
  */
-export function trimToBudget(jobs: Job[], budget = MAX_HISTORY_CHARS): Job[] {
+export function trimToBudget(
+  jobs: Job[],
+  budget = MAX_HISTORY_CHARS,
+  needed: (job: Job) => boolean = () => false,
+): Job[] {
   const ordered = sortJobs(jobs);
   const keep = new Set<string>();
   // The array's own brackets, and a comma per entry after the first.
@@ -525,7 +596,7 @@ export function trimToBudget(jobs: Job[], budget = MAX_HISTORY_CHARS): Job[] {
   const sizeOf = (job: Job) => JSON.stringify(job).length + 1;
 
   for (const job of ordered) {
-    if (!isActive(job)) continue;
+    if (!isActive(job) && !needed(job)) continue;
     keep.add(job.promptId);
     used += sizeOf(job);
   }
@@ -544,26 +615,6 @@ export function trimToBudget(jobs: Job[], budget = MAX_HISTORY_CHARS): Job[] {
   }
 
   return ordered.filter((job) => keep.has(job.promptId));
-}
-
-export function writeJobs(jobs: Job[]): void {
-  // Halving rather than giving up on the first refusal: the budget above is
-  // this app's own share, but the quota is the origin's, so a write can be
-  // refused while we are well inside our own limit. Shedding history is a
-  // better answer than silently keeping none of it.
-  for (const budget of [MAX_HISTORY_CHARS, MAX_HISTORY_CHARS / 4, 50_000]) {
-    try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify(trimToBudget(jobs, budget)),
-      );
-      return;
-    } catch {
-      // Try again with less. Storage being disabled outright fails every pass,
-      // and falls out of the loop having done nothing — history is a
-      // convenience, and it must not break generation.
-    }
-  }
 }
 
 /** Newest first, which is the order the history list wants. */

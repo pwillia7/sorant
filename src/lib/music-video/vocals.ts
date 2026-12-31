@@ -2,7 +2,7 @@
 
 import type { StatusPayload } from "@/app/api/status/route";
 import { api } from "@/lib/client";
-import { VOICE_SPEAKERS_ID } from "@/lib/workflows/voice-swap";
+import { VOICE_SPEAKERS_ID } from "@/lib/workflows/voice";
 
 /**
  * Where in a song someone is singing, so the planner stops writing a singer

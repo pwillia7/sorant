@@ -19,7 +19,7 @@ import {
   IMAGE_DIRECTOR,
   REFERENCE_DIRECTOR,
   TEXT_DIRECTOR,
-} from "../src/lib/workflows/minimax-common";
+} from "../src/lib/workflows/minimax-directors";
 import { loadEnvFiles } from "./lib/env";
 
 function arg(name: string): string | undefined {
