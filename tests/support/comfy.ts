@@ -51,14 +51,15 @@ export class FakeComfy {
   }
 
   /** What stopping the running prompt leaves in ComfyUI's history. */
-  private interrupt(promptId: string) {
+  protected interrupt(promptId: string) {
     this.interrupted.push(promptId);
     const was = this.running.find((entry) => entry[1] === promptId);
     this.running = this.running.filter((entry) => entry[1] !== promptId);
     this.history[promptId] = entry({ graph: was?.[2], ended: "interrupted" });
   }
 
-  private answer(call: string, url: URL, body: Record<string, unknown> | undefined, form?: FormData): Response {
+  /** What ComfyUI says to one request. */
+  protected answer(call: string, url: URL, body: Record<string, unknown> | undefined, form?: FormData): Response {
     if (call === "GET /queue") {
       return json({ queue_running: this.running, queue_pending: this.pending });
     }

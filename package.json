@@ -9,6 +9,8 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
+    "test:browser": "tsx scripts/test-browser.ts",
+    "check:release": "tsx scripts/check-release.ts",
     "check:workflows": "tsx scripts/check-workflows.ts",
     "check:nodes": "tsx scripts/check-nodes.ts",
     "sync:models": "tsx scripts/sync-gateway-models.ts",
@@ -16,7 +18,8 @@
     "requirements:write": "tsx scripts/write-requirements.ts",
     "smoke": "tsx scripts/smoke.ts",
     "bench:traffic": "tsx scripts/bench-traffic.ts",
-    "eval:directors": "tsx scripts/eval-directors.ts"
+    "eval:directors": "tsx scripts/eval-directors.ts",
+    "bench:gpu": "tsx scripts/bench-gpu.ts"
   },
   "dependencies": {
     "@vercel/blob": "^2.9.0",
@@ -31,6 +34,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "fake-indexeddb": "6.2.9",
+    "playwright-core": "1.66.1",
     "tailwindcss": "^4.3.5",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3"

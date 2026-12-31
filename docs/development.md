@@ -555,6 +555,9 @@ and then to localhost — which is what `next dev` wants anyway.
 | `pnpm build` | Production build |
 | `pnpm typecheck` | `tsc --noEmit` |
 | `pnpm test` | How jobs are cancelled, polled and recovered, and how projects are stored, shared between tabs and carried on, against a mocked ComfyUI. Needs nothing but this repo. |
+| `pnpm check:release` | Every check that needs no GPU, key or network: types, workflows, tests, a build and a real browser, in about half a minute. Writes `bench-results/release/report.html`. See [Checking a release](#checking-a-release). |
+| `pnpm test:browser` | The build and the browser tests alone. Once, first: `pnpm exec playwright-core install chromium-headless-shell`. |
+| `pnpm bench:gpu` | Times real renders on the ComfyUI machine. Says what it would do and contacts nothing; `--preflight` asks whether it could run now, `--yes` renders. See [Checking a release](#checking-a-release). |
 | `pnpm bench:traffic` | What polling, hand-offs and large files cost: requests by endpoint, bytes each way, time and peak memory. Synthetic, against a stand-in on this machine; it refuses to reach anything else. The memory half needs Linux. `--json <file>` keeps the numbers. To compare with an older version, copy `scripts/bench-traffic.ts` and `scripts/lib/local-only.ts` into a checkout of it. |
 | `pnpm eval:directors` | Compares two candidate rewrites of the H3 directors with the ones the app uses, over 15 synthetic cases, and writes a report to `bench-results/directors/report.html`. Nothing leaves this machine unless you add `--live gateway` or `--live local` and `--yes`. See [Trying other director wording](prompt-rewrite.md#trying-other-director-wording). |
 | `pnpm check:workflows` | Validate param→graph mappings. Needs nothing but this repo. |
@@ -638,3 +641,35 @@ places: `.claude/skills/setup/` and `.agents/skills/setup/`. Agents agree on the
 both, Claude Code reads only the first. The two copies differ only in Claude
 Code's `user_invocable` line. Correct the runbook, not the skills; they are
 pointers.
+
+## Checking a release
+
+**`pnpm check:release`** is the offline half. Each check runs with your
+addresses and keys taken out of its environment, and under
+`scripts/lib/no-egress.cjs`, which refuses any connection off this machine and
+lists it in the report. The tests talk to `tests/support/comfy-server.ts`, a
+ComfyUI on a local port that queues, fails, drops the line and restarts when a
+test says so.
+
+The browser tests (`tests/browser/`) drive the built app in Chromium. The
+page's clock moves only when a test moves it, and every test has a browser
+profile of its own.
+
+**`pnpm bench:gpu`** is the half that needs the machine: Windows and an NVIDIA
+card. Run it there, or name the machine with `--ssh <alias>`. It is never part
+of CI or of `check:release`, which only shows its last result.
+
+- **It will not start, and stops,** if Plex is streaming, Qwen or another
+  program is using the card, a run it did not queue is waiting, or it cannot
+  find out. With Plex running, set `PLEX_TOKEN` so it can ask.
+- **It changes nothing.** It queues its own runs one at a time and cancels only
+  those. It does not unload models, restart ComfyUI or clear a queue.
+- **It costs nothing.** Prompts go as written, so no director runs.
+- **It stops** on running out of memory, after 20 runs, an hour, or 12 minutes
+  on one run. `--max-jobs` and `--minutes` change the first two.
+- **Times are compared** only with a baseline (`--save-baseline`) from the same
+  card, driver, power limit, ComfyUI, PyTorch and switches, and the same graph.
+  Fewer than three runs a side is called too few.
+
+It uses Voice swap rather than Upscale: RTX upscaling has left ComfyUI hanging,
+and a benchmark that may not restart it should not risk that.
