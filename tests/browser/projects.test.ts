@@ -186,6 +186,34 @@ describe("a clip remixed in parts", () => {
     assert.equal(comfy.submitted.length, 3);
   });
 
+  test("two tabs: Stop in one as the other hears its part was taken; it is stopped, and stays in both", async () => {
+    const profile = await app.profile();
+    const one = await profile.open();
+    const gate = hold("POST /prompt");
+    await startRemix(one);
+    await until(one, "the first part is on its way", () => gate.held() === 1);
+    const two = await profile.open();
+    await choose(two, /Remix/);
+    await until(two, "the other tab has it", () => button(two, "Stop").isVisible());
+    // Neither has heard the other when it writes.
+    gate.release();
+    await button(two, "Stop").click();
+    const both = [one, two];
+    // The second part may have gone before the Stop was heard, or not.
+    await until(both, "everything sent is stopped", () => comfy.submitted.length > 0 && comfy.interrupted.length === comfy.submitted.length);
+    for (const page of both) await page.clock.runFor(20_000);
+    const sent = comfy.submitted.length;
+    assert.deepEqual([...comfy.interrupted].sort(), [...comfy.submitted].sort());
+    for (const page of both) {
+      assert.equal(await page.getByText("cancelled", { exact: true }).count(), sent);
+      assert.ok(await button(page, "Resume").isVisible());
+    }
+    await button(one, "Resume").click();
+    await until(both, "both parts are sent, once each", () => comfy.submitted.length === sent + 2);
+    for (const page of both) await page.clock.runFor(20_000);
+    assert.equal(comfy.submitted.length, sent + 2);
+  });
+
   test("Clear finished on a finished chain, then a reload: nothing is made again", async () => {
     const page = await (await app.profile()).open();
     await startRemix(page);

@@ -52,7 +52,7 @@ interface Result extends Omit<Check, "run" | "after"> {
 const RISKS = [
   "The ComfyUI in these tests is a stand-in. It cannot show that a real one accepts a graph, or that a render looks or sounds right. pnpm check:nodes and pnpm smoke ask a real one.",
   "Sending a run is not exactly-once. If ComfyUI takes a run and restarts before the app hears back, Resume can render that part again.",
-  "The browser tests cover single runs and long Remix. Character swap, Music video and Multi-scene are covered below the page only.",
+  "The browser tests cover single runs, long Remix, and stopping, resuming and replacing in Character swap, Music video and Multi-scene. Planning a video and joining those are covered below the page only.",
   "One browser is tested, Chromium. Safari and phones are not.",
   "Uploads over 4.5 MB go through Vercel Blob, which is tested against a stand-in only.",
 ];
