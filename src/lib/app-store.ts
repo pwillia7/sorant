@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  expireStale, isActive, lostTrackOf, parseStoredJobs, sortJobs, trimToBudget, writeLegacyJobs, type Job,
+  expireStale, isActive, isFavorite, lostTrackOf, parseStoredJobs, sortJobs, trimToBudget, writeLegacyJobs, type Job,
 } from "@/lib/jobs";
 import { sameData, takesOf, unitKey, upgradeProject, type ProjectLedger } from "@/lib/project-ledger";
 import { newId } from "@/lib/new-id";
@@ -46,7 +46,8 @@ export type ProjectSlot = (typeof PROJECT_SLOTS)[number];
 type JobOp =
   | { kind: "insert"; job: Job }
   | { kind: "patch"; promptId: string; fields: Partial<Job> }
-  | { kind: "delete"; promptId: string };
+  /** `seen` is the record as this tab had it. `tidied` when nobody asked: evicted, or never sent. */
+  | { kind: "delete"; promptId: string; seen: Job; tidied: boolean };
 type ProjectFn = (project: ProjectLedger | null) => ProjectLedger | null;
 interface ProjectRow { slot: ProjectSlot; project: ProjectLedger | null }
 interface Imported { key: "imported"; jobs: string[]; projects: string[]; rolledBack?: boolean }
@@ -67,9 +68,18 @@ const LIFECYCLE = new Set<keyof Job>([
 
 /**
  * One tab's change to a job laid over the stored one. A tab can be behind: an
- * ending already stored is not undone by one that has yet to hear of it.
+ * ending already stored is not undone by one that has yet to hear of it, and a
+ * run known to have arrived is never again one on its way.
  */
-export function mergeJob(current: Job, fields: Partial<Job>): Job {
+export function mergeJob(current: Job, change: Partial<Job>): Job {
+  const fields = { ...change };
+  if (!current.sending) delete fields.sending;
+  // Out of the library is what they asked for, of a run they did not see starred.
+  if (fields.removed && isFavorite(current) && !("favorite" in fields)) delete fields.removed;
+  // It arrived in one tab while another asked for it to be stopped if it did.
+  if (current.sending?.unwanted && "sending" in fields && !fields.sending && isActive({ ...current, ...fields })) {
+    fields.cancelRequest ??= { state: "pending", at: Date.now() };
+  }
   const settled =
     current.phase === "done"
       ? !fields.recovered
@@ -79,9 +89,15 @@ export function mergeJob(current: Job, fields: Partial<Job>): Job {
   return { ...current, ...kept };
 }
 
+/** Whether a job has become something the tab deleting it had not seen, and so did not decide about. */
+function outdated(current: Job, { seen, tidied }: { seen: Job; tidied: boolean }): boolean {
+  if (tidied) return !sameData(current, seen);
+  return (isFavorite(current) && !isFavorite(seen)) || (isActive(current) && !isActive(seen));
+}
+
 function applyOp(current: Job | undefined, op: JobOp): Job | undefined {
   if (op.kind === "insert") return current ? mergeJob(current, op.job) : op.job;
-  if (op.kind === "delete") return undefined;
+  if (op.kind === "delete") return current && outdated(current, op) ? current : undefined;
   return current && mergeJob(current, op.fields);
 }
 const idOf = (op: JobOp) => (op.kind === "insert" ? op.job.promptId : op.promptId);
@@ -207,7 +223,8 @@ export class AppStore {
     const before = this.jobs;
     const live = this.liveProjects();
     const needed = (job: Job) => job.musicVideo !== undefined && live.has(job.musicVideo.projectId);
-    let after = change(before).filter(
+    const changed = change(before);
+    let after = changed.filter(
       // Out of the library, and nothing needs it any more; or sent, never
       // arrived, and nobody is waiting to hear so.
       (job) => !((job.removed && !isActive(job)) || job.sending?.absent) || needed(job),
@@ -227,7 +244,8 @@ export class AppStore {
         if (fields) ops.push({ kind: "patch", promptId: job.promptId, fields });
       }
     }
-    for (const promptId of had.keys()) ops.push({ kind: "delete", promptId });
+    const wanted = new Set(changed.map((job) => job.promptId));
+    for (const [promptId, seen] of had) ops.push({ kind: "delete", promptId, seen, tidied: wanted.has(promptId) });
     this.jobs = after;
     if (ops.length > 0) {
       this.unsavedJobs.push(...ops);
