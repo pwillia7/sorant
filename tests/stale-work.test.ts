@@ -83,7 +83,9 @@ describe("work overtaken while it waited", () => {
     await page.act(() => page.current.chain.redo(0));
     await page.advance(200);
     comfy.hold.generate = undefined;
-    await page.act(() => page.current.chain.redo(0));
+    await page.act(() => void page.current.chain.redo(0));
+    await page.advance(2000);
+    assert.equal(comfy.posts(), 1, "not before the late one is known to have ended");
     await page.act(() => answer.resolve());
     await page.advance(3000);
     assert.equal(comfy.sent.length, 2);

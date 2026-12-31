@@ -48,7 +48,7 @@ describe("cancelling a job", () => {
       const { hook, job, box } = await rendering(() => answer());
       let result: unknown;
       await hook.act(async () => { result = await hook.current.cancel(JOB); });
-      assert.equal(result, false);
+      assert.equal(result, "failed");
       assert.equal(job().phase, "running");
       assert.equal(job().cancelRequest?.state, "failed");
       assert.ok(job().cancelRequest?.error);

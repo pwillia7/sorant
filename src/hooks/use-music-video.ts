@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { JobsController } from "@/hooks/use-jobs";
+import { cancelMissed, type JobsController } from "@/hooks/use-jobs";
 import { UnsavedError, useProject, type Dispatched, type ProjectRun } from "@/hooks/use-project";
 import type { ProjectSlot } from "@/lib/app-store";
 import { api, ApiError, getToken } from "@/lib/client";
@@ -431,7 +431,7 @@ export function useMusicVideo({
     jobs,
     link: linkRun,
   });
-  const { store, tracked, forget, cancel } = jobs;
+  const { store, tracked, forget, cancel, endRun } = jobs;
   const [busy, setBusy] = useState<"cutting" | "listening" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -1432,7 +1432,7 @@ export function useMusicVideo({
     if (!project || !sceneWorkflow) return;
     project.scenes.forEach((scene, index) => {
       const job = jobFor(scene);
-      if (!job || job.phase !== "error" || !TRANSIENT.test(job.error ?? "") || retrying.current.has(job.promptId)) return;
+      if (!job || scene.stopped || job.phase !== "error" || !TRANSIENT.test(job.error ?? "") || retrying.current.has(job.promptId)) return;
       retrying.current.add(job.promptId);
       if ((scene.retries ?? 0) >= MAX_RETRIES) {
         setError(
@@ -1443,7 +1443,7 @@ export function useMusicVideo({
       void sendScene(project.id, index, {
         // Still the take that failed, with a try left. The try is counted as
         // it is claimed, so a reload or another tab does not get two more.
-        allow: (current) => current.scenes[index].promptId === job.promptId,
+        allow: (current) => current.scenes[index].promptId === job.promptId && !current.scenes[index].stopped,
         once: (current) => (current.scenes[index]?.retries ?? 0) < MAX_RETRIES,
         claimed: (current) => withScene(current, index, (s) => ({ ...s, retries: (s.retries ?? 0) + 1 })),
       }).then((result) => {
@@ -1484,6 +1484,7 @@ export function useMusicVideo({
       const result = await sendScene(id, index, {
         fresh: hasFailed(job),
         allow: (now) => (now.stops ?? 0) === stops && now.scenes[index].promptId === scene.promptId,
+        claimed: (now) => withScene(now, index, (s) => ({ ...s, stopped: undefined })),
       });
       if (result.kind === "missing") {
         setError(`Scene ${index + 1} was refused — see the message above.`);
@@ -1510,14 +1511,14 @@ export function useMusicVideo({
       edit(current.id, (now) => ({
         ...withoutUnsent(now, units),
         ...(all ? { stops: (now.stops ?? 0) + 1 } : {}),
-        scenes: now.scenes.map((scene, i) => (stopping.has(i) ? { ...scene, waiting: undefined } : scene)),
+        scenes: now.scenes.map((scene, i) => (stopping.has(i) ? { ...scene, waiting: undefined, stopped: true } : scene)),
       }));
       const going = goingRuns(
         units.map((unit) => claims[unit]),
         [...stopping].map((index) => jobNow(current.scenes[index]?.promptId)),
       );
-      const stopped = await Promise.all(going.map((promptId) => cancel(promptId)));
-      const missed = stopped.filter((ok) => !ok).length;
+      const outcomes = await Promise.all(going.map((promptId) => cancel(promptId)));
+      const missed = outcomes.filter(cancelMissed).length;
       if (missed > 0) {
         setError(
           `${missed} scene${missed === 1 ? "" : "s"} could not be cancelled and may still be rendering. Stop again to retry.`,
@@ -1602,24 +1603,25 @@ export function useMusicVideo({
       const unit = unitKey("scene", index);
       setError(null);
       letGo(id, [unit]);
-      // One on its way is of the scene as it was: this one takes its place.
-      const claim = start.sending?.[unit];
-      if (claim && claim.stage !== "uncertain") {
+      edit(id, (current) => (current.scenes[index] ? withScene(current, index, (s) => ({ ...s, stopped: undefined })) : current));
+      // One on its way is of the scene as it was: this one takes its place, but
+      // not before it has ended, or both would render.
+      const claim = start.sending?.[unit]?.stage === "uncertain" ? undefined : start.sending?.[unit];
+      const going = goingRuns([claim], [jobNow(scene.promptId)]);
+      if ((await Promise.all(going.map(endRun))).includes(false)) {
+        setError(`Scene ${index + 1} is still going and could not be cancelled, so it was not sent again. Try again.`);
+        return;
+      }
+      if (claim) {
         edit(id, (current) => (current.sending?.[unit]?.promptId === claim.promptId ? newAttempt(current, [unit]) : current));
-        if (claim.stage === "sent" && claim.promptId) void cancel(claim.promptId);
       }
-      const old = jobNow(scene.promptId);
-      if (old && isActive(old)) {
-        // Sending the new one anyway would leave both rendering.
-        if (!(await cancel(old.promptId))) {
-          setError(`Scene ${index + 1} is still going and could not be cancelled, so it was not sent again. Try again.`);
-          return;
-        }
-      }
+      // The one just stopped may have been put on the scene as it arrived.
+      const ours = [scene.promptId, claim?.promptId];
       const stops = start.stops ?? 0;
       const result = await sendScene(id, index, {
         fresh,
-        allow: (current) => (current.stops ?? 0) === stops && current.scenes[index].promptId === scene.promptId,
+        allow: (current) =>
+          (current.stops ?? 0) === stops && !current.scenes[index].stopped && ours.includes(current.scenes[index].promptId),
       });
       if (result.kind === "waiting") {
         // The joins were of the take being put down.
@@ -1628,7 +1630,7 @@ export function useMusicVideo({
         setError(messageFor(result, `Scene ${index + 1}`));
       }
     },
-    [get, jobNow, cancel, edit, letGo, sendScene],
+    [get, jobNow, endRun, edit, letGo, sendScene],
   );
   const redo = useCallback((index: number) => resend(index, true), [resend]);
   const requeue = useCallback((index: number) => resend(index, false), [resend]);

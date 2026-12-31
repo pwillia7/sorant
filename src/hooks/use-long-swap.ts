@@ -1,14 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { JobsController } from "@/hooks/use-jobs";
+import { cancelMissed, type JobsController } from "@/hooks/use-jobs";
 import { UnsavedError, useProject, type ProjectRun } from "@/hooks/use-project";
 import { api, ApiError, withToken } from "@/lib/client";
 import { isSilentClip } from "@/lib/audio-track";
 import { loaderName, measuredSeconds, savedSound, savedVideo, savedVideoWithSound } from "@/lib/job-outputs";
 import type { Job, JobOutput, MusicVideoPart, MusicVideoTag } from "@/lib/jobs";
 import {
-  failedForGood, goingRuns, hasFailed, newAttempt, recordedTake, resendUncertain, takesOf, unitKey, unitState, withoutUncertain, withoutUnsent,
+  failedForGood, goingRuns, hasFailed, newAttempt, recordedTake, resendUncertain, takesOf, unitKey, unitState, unmoved, withoutUncertain, withoutUnsent,
   type ProjectLedger, type UnitState,
 } from "@/lib/project-ledger";
 import type { RunModes } from "@/lib/workflows/modes";
@@ -280,7 +280,7 @@ export interface LongSwapController {
    * including, `through` — each after the first carrying on from the one
    * before. Up to `shotEndOf` leaves no seam a later segment carries on from.
    */
-  redo: (index: number, through: number, choice?: SegmentChoice, split?: SegmentSplit) => void;
+  redo: (index: number, through: number, choice?: SegmentChoice, split?: SegmentSplit) => Promise<void>;
   /**
    * End planning: split the clip at these cuts, with who each shot replaces,
    * and start sending. A clip short enough for one run with no cuts in it is
@@ -785,7 +785,7 @@ export function useLongSwap({
    * turn. One ComfyUI lost touch with is asked about first: it may still be
    * rendering, or be done.
    */
-  const { recheckLost, cancel } = jobs;
+  const { recheckLost, cancel, endRun } = jobs;
   const resume = useCallback(async () => {
     if (!project) return;
     setError(null);
@@ -812,9 +812,9 @@ export function useLongSwap({
   const stop = useCallback(async () => {
     if (!project) return;
     const { sending: claims = {} } = get() ?? {};
-    edit(project.id, (current) => ({ ...withoutUnsent(current, Object.keys(claims)), paused: true }));
+    edit(project.id, (current) => ({ ...withoutUnsent(current, Object.keys(claims)), paused: true, stops: (current.stops ?? 0) + 1 }));
     let missed = false;
-    for (const promptId of goingRuns(Object.values(claims), segmentJobs)) if (!(await cancel(promptId))) missed = true;
+    for (const promptId of goingRuns(Object.values(claims), segmentJobs)) if (cancelMissed(await cancel(promptId))) missed = true;
     if (missed) {
       setError("The segment could not be cancelled and may still be rendering. Cancel it from the library to retry.");
     }
@@ -1050,7 +1050,7 @@ export function useLongSwap({
   }, [project, edit, sendUpscaledJoin]);
 
   const redo = useCallback(
-    (index: number, through: number, choice?: SegmentChoice, split?: SegmentSplit) => {
+    async (index: number, through: number, choice?: SegmentChoice, split?: SegmentSplit) => {
       if (!project) return;
       let base = project;
       // `through` counts the segments as they were; a cut adds one before it.
@@ -1110,8 +1110,12 @@ export function useLongSwap({
         units.map((unit) => project.sending?.[unit]),
         redone.map((i) => takesOf(base, own, "scene", segmentTag(base.segments, i))[0]),
       );
-      for (const promptId of going) void cancel(promptId);
-      edit(project.id, (current) => ({
+      // Sending the new ones sooner would leave both rendering.
+      if ((await Promise.all(going.map(endRun))).includes(false)) {
+        setError(`Segment ${index + 1} was not sent again: what it replaces could not be cancelled and may still be rendering. Try again.`);
+        return;
+      }
+      edit(project.id, (current) => !unmoved(current, project, units) ? current : ({
         // Built on the project as this tab showed it, but for what was sent
         // meanwhile, which is never this tab's to take back.
         ...newAttempt({ ...base, runs: current.runs, attempts: current.attempts, sending: current.sending }, units),
@@ -1130,7 +1134,7 @@ export function useLongSwap({
         ].filter((i, at, all) => all.indexOf(i) === at),
       }));
     },
-    [project, own, cancel, edit],
+    [project, own, endRun, edit],
   );
 
   const { submit } = jobs;

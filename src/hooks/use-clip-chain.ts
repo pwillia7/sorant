@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { JobsController } from "@/hooks/use-jobs";
+import { cancelMissed, type JobsController } from "@/hooks/use-jobs";
 import { UnsavedError, useProject, type ProjectRun } from "@/hooks/use-project";
 import { isSilentClip } from "@/lib/audio-track";
 import type { ProjectSlot } from "@/lib/app-store";
@@ -9,7 +9,7 @@ import { api } from "@/lib/client";
 import { loaderName, measuredSeconds, savedVideo } from "@/lib/job-outputs";
 import type { Job, JobOutput, MusicVideoPart, MusicVideoTag } from "@/lib/jobs";
 import {
-  failedForGood, goingRuns, newAttempt, recordedTake, resendUncertain, takesOf, unitKey, unitState, withoutUncertain, withoutUnsent,
+  failedForGood, goingRuns, newAttempt, recordedTake, resendUncertain, takesOf, unitKey, unitState, unmoved, withoutUncertain, withoutUnsent,
   type ProjectLedger, type UnitState,
 } from "@/lib/project-ledger";
 import type { RunModes } from "@/lib/workflows/modes";
@@ -98,7 +98,7 @@ export interface ClipChainController {
   stop: () => Promise<void>;
   join: () => Promise<void>;
   /** Remix one finished window again, with a new seed. */
-  redo: (index: number) => void;
+  redo: (index: number) => Promise<void>;
   clear: () => void;
 }
 
@@ -336,7 +336,7 @@ export function useClipChain({
    * Un-pause, and send every failed window again. One ComfyUI lost touch with
    * is asked about first: it may still be rendering, or be done.
    */
-  const { recheckLost, cancel } = jobs;
+  const { recheckLost, cancel, endRun } = jobs;
   const resume = useCallback(async () => {
     if (!project) return;
     setError(null);
@@ -358,9 +358,9 @@ export function useClipChain({
   const stop = useCallback(async () => {
     if (!project) return;
     const { sending: claims = {} } = get() ?? {};
-    edit(project.id, (current) => ({ ...withoutUnsent(current, Object.keys(claims)), paused: true }));
+    edit(project.id, (current) => ({ ...withoutUnsent(current, Object.keys(claims)), paused: true, stops: (current.stops ?? 0) + 1 }));
     let missed = 0;
-    for (const promptId of goingRuns(Object.values(claims), windowJobs)) if (!(await cancel(promptId))) missed += 1;
+    for (const promptId of goingRuns(Object.values(claims), windowJobs)) if (cancelMissed(await cancel(promptId))) missed += 1;
     if (missed > 0) {
       setError(`${missed} part${missed === 1 ? "" : "s"} could not be cancelled and may still be rendering. Cancel from the library to retry.`);
     }
@@ -369,20 +369,26 @@ export function useClipChain({
   // A continuous window's takes after it were made from the take being
   // replaced, so they go too, and follow it again in order.
   const redo = useCallback(
-    (index: number) => {
+    async (index: number) => {
       if (!project) return;
+      setError(null);
       const last = project.continuous ? project.windows.length : index + 1;
       const indexes = project.windows.flatMap((_, i) => (i >= index && i < last ? [i] : []));
       const going = goingRuns(indexes.map((i) => project.sending?.[unitKey("scene", i)]), indexes.map((i) => windowJobs[i]));
-      for (const promptId of going) void cancel(promptId);
+      // Sending the new ones sooner would leave both rendering.
+      if ((await Promise.all(going.map(endRun))).includes(false)) {
+        setError(`Part ${index + 1} was not sent again: what it replaces could not be cancelled and may still be rendering. Try again.`);
+        return;
+      }
       const seed = randomSeed();
-      edit(project.id, (current) => ({
-        ...newAttempt(current, indexes.map((i) => unitKey("scene", i))),
-        paused: false,
-        seeds: { ...current.seeds, [index]: seed },
-      }));
+      const units = indexes.map((i) => unitKey("scene", i));
+      edit(project.id, (current) =>
+        unmoved(current, project, units)
+          ? { ...newAttempt(current, units), paused: false, seeds: { ...current.seeds, [index]: seed } }
+          : current,
+      );
     },
-    [project, windowJobs, cancel, edit],
+    [project, windowJobs, endRun, edit],
   );
 
   const joinTakes = windowJobs.map((job) => job?.promptId ?? "").join(",");

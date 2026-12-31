@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError } from "@/lib/client";
+import { api, ApiError, stopRun } from "@/lib/client";
 
 const POLL_MS = 1000;
 /**
@@ -74,6 +74,8 @@ export function useToolRun({
   }, [job]);
 
   const promptId = job?.promptId ?? null;
+  /** While a cancel is being answered nothing is written: it may still win. */
+  const cancelling = useRef(false);
 
   useEffect(() => {
     if (!promptId) return;
@@ -95,6 +97,7 @@ export function useToolRun({
           `/api/status?${new URLSearchParams({ promptId })}`,
         );
         if (stopped) return;
+        if (cancelling.current) return void setTimeout(poll, POLL_MS);
 
         if (status.state === "done") {
           const output = status.outputs[0];
@@ -158,15 +161,16 @@ export function useToolRun({
   );
 
   const cancel = useCallback(async () => {
-    if (!promptId) return;
-    // Back to idle straight away: the poll stops with the job, and whether
-    // the cancel reached ComfyUI or not, nothing will be written to the slot.
+    if (!promptId || cancelling.current) return;
+    cancelling.current = true;
+    const answer = await stopRun(promptId);
+    cancelling.current = false;
+    // One that had just finished is written to the slot by the poll.
+    if (answer === "nothing") return;
+    if (answer !== "stopped") return setError(answer.error);
     setJob(null);
     setStage("idle");
-    await api("/api/cancel", {
-      method: "POST",
-      body: JSON.stringify({ promptId }),
-    }).catch(() => undefined);
+    setError(null);
   }, [promptId]);
 
   const seconds = job

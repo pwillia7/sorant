@@ -27,6 +27,8 @@ export function box() {
   const hold: { generate?: Promise<unknown>; remix?: Promise<unknown> } = {};
   /** What to do with the next generate requests, first to last, instead of accepting them. */
   const next: Array<"refuse" | "lose answer" | "never arrives"> = [];
+  /** Answers a cancel instead of stopping the run. */
+  const refuse: { cancel?: (id: string) => unknown } = {};
   const accept = (body: Record<string, unknown>) => {
     const id = String(body.promptId);
     sent.push({ id, workflow: String(body.workflowId), body });
@@ -53,6 +55,7 @@ export function box() {
     },
     "/api/cancel": (_url, body) => {
       const id = String(body.promptId);
+      if (refuse.cancel) return refuse.cancel(id);
       const live = (states.get(id) as { state?: string } | undefined)?.state === "running";
       if (live) states.set(id, { state: "error", interrupted: true, error: "Interrupted." });
       return { cancelled: live };
@@ -65,6 +68,7 @@ export function box() {
     states,
     hold,
     next,
+    refuse,
     accept,
     finish: (id: string) => void states.set(id, done(`${id}.mp4`)),
     finishAll: () => {

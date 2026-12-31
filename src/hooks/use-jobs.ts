@@ -118,6 +118,20 @@ type SubmitOptions = RunModes & {
  */
 export type SendResult = { kind: "accepted"; promptId: string } | { kind: "refused" } | { kind: "uncertain" };
 
+/**
+ * What came of asking for a run to be stopped. None of these but `ended` says
+ * it has: only `endRun` may be taken as leave to send something in its place.
+ * - `accepted`: ComfyUI took it. The run goes on until ComfyUI next looks.
+ * - `refused`: ComfyUI had nothing to cancel, and does not say it has ended.
+ * - `failed`: it could not be asked, or could not do it.
+ * - `pending`: the run is not known to have arrived. It is stopped if it does.
+ * - `ended`: it was over already, whichever way. A result is kept.
+ */
+export type CancelOutcome = "accepted" | "refused" | "failed" | "pending" | "ended";
+
+/** Whether a Stop left the run going with nothing more to come of it. */
+export const cancelMissed = (outcome: CancelOutcome) => outcome === "refused" || outcome === "failed";
+
 export interface JobsController {
   /** The library, newest first. */
   jobs: Job[];
@@ -169,10 +183,14 @@ export interface JobsController {
   recheckLost: (promptIds?: string[]) => Promise<Record<string, StatusPayload> | null>;
   /**
    * Ask ComfyUI to stop a run. It stays in flight until its status says it has
-   * ended: see `Job.cancelRequest`. Resolves to false when ComfyUI could not be
-   * asked, so the run is probably still going.
+   * ended: see `Job.cancelRequest`.
    */
-  cancel: (promptId: string) => Promise<boolean>;
+  cancel: (promptId: string) => Promise<CancelOutcome>;
+  /**
+   * The same, waiting until the run is known to have ended. False when it may
+   * still be going, and then nothing may be sent in its place.
+   */
+  endRun: (promptId: string) => Promise<boolean>;
   /**
    * Take a run out of the library. One a project on screen is built on, or
    * that is still going for one, is kept out of sight until the project is
@@ -217,7 +235,8 @@ function applyStatus(job: Job, status: StatusPayload | undefined): Job {
   if (status.state === "error") {
     return {
       ...job,
-      phase: "error",
+      // Failed on its own while someone was stopping it: nothing is to try it again.
+      phase: wantsCancel ? "cancelled" : "error",
       cancelRequest: undefined,
       queuePosition: null,
       error: status.error ?? "The workflow failed while executing.",
@@ -487,65 +506,111 @@ export function useJobs(store: AppStore = appStore()): JobsController {
     };
   }, [activeIds, abandonActive, setJobs]);
 
-  const cancelsInFlight = useRef(new Map<string, Promise<boolean>>());
-  const cancel = useCallback((promptId: string): Promise<boolean> => {
-    const underWay = cancelsInFlight.current.get(promptId);
-    if (underWay) return underWay;
-
+  const cancelsInFlight = useRef(new Map<string, Promise<CancelOutcome>>());
+  const cancel = useCallback((promptId: string): Promise<CancelOutcome> => {
+    const find = () => store.getJobs().find((job) => job.promptId === promptId);
+    const over = () => {
+      const job = find();
+      return job !== undefined && !isActive(job) && !lostTrackOf(job);
+    };
+    if (over()) return Promise.resolve("ended");
     // Not known to have arrived: nothing to cancel yet, and stopped if it has.
-    if (store.getJobs().some((job) => job.promptId === promptId && job.sending)) {
+    if (find()?.sending) {
       setJobs((previous) =>
         previous.map((job) =>
           job.promptId === promptId && job.sending ? { ...job, sending: { ...job.sending, unwanted: true } } : job,
         ),
       );
-      return Promise.resolve(true);
+      // As stored, it may be known to have arrived, by a tab this one had not heard from.
+      return store.saved().then(() => {
+        const job = find();
+        return !job || job.sending ? "pending" : over() ? "ended" : ask();
+      });
     }
+    return ask();
 
-    // Only ever a note on a run that is still open. Its phase is the poll
-    // loop's to settle, from what ComfyUI says, so a result that beats the
-    // cancel is kept and a cancel that never arrived is not taken for one.
-    const note = (request: Omit<CancelRequest, "at">, opening = false) =>
-      setJobs((previous) =>
-        previous.map((job) =>
-          job.promptId === promptId && (opening ? isActive(job) : job.cancelRequest)
-            ? { ...job, cancelRequest: { ...request, at: Date.now() } }
-            : job,
-        ),
-      );
+    function ask(): Promise<CancelOutcome> {
+      const underWay = cancelsInFlight.current.get(promptId);
+      if (underWay) return underWay;
 
-    note({ state: "pending" }, true);
-    const asked = (async () => {
-      try {
-        const { cancelled } = await api<{ cancelled: boolean }>("/api/cancel", {
-          method: "POST",
-          body: JSON.stringify({ promptId }),
-          signal: AbortSignal.timeout(CANCEL_TIMEOUT_MS),
-        });
-        note(
-          cancelled
-            ? { state: "accepted" }
-            : {
-                state: "failed",
-                error: "ComfyUI had nothing to cancel, so this may have just ended. Checking.",
-              },
+      // Only ever a note on a run that is still open. Its phase is the poll
+      // loop's to settle, from what ComfyUI says, so a result that beats the
+      // cancel is kept and a cancel that never arrived is not taken for one.
+      const note = (request: Omit<CancelRequest, "at">, opening = false) =>
+        setJobs((previous) =>
+          previous.map((job) =>
+            job.promptId === promptId && (opening ? isActive(job) : job.cancelRequest)
+              ? { ...job, cancelRequest: { ...request, at: Date.now() } }
+              : job,
+          ),
         );
-        return true;
-      } catch (cause) {
-        note({
-          state: "failed",
-          error: `Could not cancel this: ${
-            cause instanceof ApiError ? cause.message : "the server did not answer."
-          } It is still being followed, so you can try again.`,
-        });
-        return false;
-      } finally {
-        cancelsInFlight.current.delete(promptId);
-      }
-    })();
-    cancelsInFlight.current.set(promptId, asked);
-    return asked;
+
+      note({ state: "pending" }, true);
+      const asked = (async (): Promise<CancelOutcome> => {
+        try {
+          const { cancelled } = await api<{ cancelled: boolean }>("/api/cancel", {
+            method: "POST",
+            body: JSON.stringify({ promptId }),
+            signal: AbortSignal.timeout(CANCEL_TIMEOUT_MS),
+          });
+          note(
+            cancelled
+              ? { state: "accepted" }
+              : {
+                  state: "failed",
+                  error: "ComfyUI had nothing to cancel, so this may have just ended. Checking.",
+                },
+          );
+          if (cancelled) return "accepted";
+          // Most often it has just ended, so ask rather than report a failure.
+          const { statuses } = await askStatuses([promptId]);
+          setJobs((previous) => {
+            const next = previous.map((job) => (job.promptId === promptId ? applyStatus(job, statuses[promptId]) : job));
+            return next.some((job, index) => job !== previous[index]) ? next : previous;
+          });
+          return over() ? "ended" : "refused";
+        } catch (cause) {
+          note({
+            state: "failed",
+            error: `Could not cancel this: ${
+              cause instanceof ApiError ? cause.message : "the server did not answer."
+            } It is still being followed, so you can try again.`,
+          });
+          return over() ? "ended" : "failed";
+        } finally {
+          cancelsInFlight.current.delete(promptId);
+        }
+      })();
+      cancelsInFlight.current.set(promptId, asked);
+      return asked;
+    }
   }, [store, setJobs]);
+
+  const endRun = useCallback(async (promptId: string): Promise<boolean> => {
+    // Undefined while it cannot be said. What moves it is the poll loop, which
+    // gives up on a cancel that stops nothing: see CANCEL_SETTLE_MS.
+    const ended = (): boolean | undefined => {
+      const job = store.getJobs().find((candidate) => candidate.promptId === promptId);
+      if (!job) return true;
+      if (job.sending) return job.sending.absent ? true : undefined;
+      if (!isActive(job)) return !lostTrackOf(job);
+      return job.cancelRequest?.state === "failed" ? false : undefined;
+    };
+    const known = store.getJobs().some((job) => job.promptId === promptId);
+    const outcome = await cancel(promptId);
+    if (!known) return outcome === "ended";
+    return new Promise((resolve) => {
+      let leave = () => {};
+      const look = () => {
+        const answer = ended();
+        if (answer === undefined) return;
+        leave();
+        resolve(answer);
+      };
+      leave = store.subscribe(look);
+      look();
+    });
+  }, [store, cancel]);
 
   /** A run that was on its way is in ComfyUI's hands: into the library, or stopped if nobody wants it now. */
   const arrived = useCallback(
@@ -555,6 +620,13 @@ export function useJobs(store: AppStore = appStore()): JobsController {
         previous.map((job) => (job.promptId === promptId ? change({ ...job, sending: undefined }) : job)),
       );
       if (unwanted) void cancel(promptId);
+      // Or it was in another tab that nobody wanted it: storing this says so. See `mergeJob`.
+      else {
+        void store.saved().then(() => {
+          const job = store.getJobs().find((candidate) => candidate.promptId === promptId);
+          if (job && isActive(job) && job.cancelRequest?.state === "pending") void cancel(promptId);
+        });
+      }
     },
     [store, setJobs, cancel],
   );
@@ -834,6 +906,7 @@ export function useJobs(store: AppStore = appStore()): JobsController {
     recover,
     recheckLost,
     cancel,
+    endRun,
     remove,
     forget,
     removeMany,

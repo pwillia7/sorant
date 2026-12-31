@@ -35,6 +35,8 @@ export interface ProjectLedger {
   runs?: Record<string, RunRecord>;
   /** Units being sent now, or whose sending never got an answer. */
   sending?: Record<string, Claim>;
+  /** How many times it was stopped, so work still being got ready, in any tab, is not sent. */
+  stops?: number;
 }
 
 /** A job without what only the history shows, so a project can keep all of its own. */
@@ -224,6 +226,15 @@ export function resendUncertain<P extends ProjectLedger>(project: P): P {
     settled,
   );
 }
+
+/**
+ * For a Redo that had to wait for the runs it replaces to end: whether these
+ * units are still as they were when it was asked for. Not so once it was
+ * stopped, or another Redo got there first.
+ */
+export const unmoved = (current: ProjectLedger, before: ProjectLedger, units: string[]): boolean =>
+  (current.stops ?? 0) === (before.stops ?? 0) &&
+  units.every((unit) => attemptOf(current, unit) === attemptOf(before, unit));
 
 const FAILED = new Set<JobPhase>(["error", "cancelled", "unknown"]);
 const isDone = (job: Job | undefined) => job?.phase === "done";

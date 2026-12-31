@@ -39,8 +39,6 @@ import {
 export interface MusicVideoProject extends ProjectLedger {
   id: string;
   createdAt: number;
-  /** How many times rendering was stopped, so a render still sending scenes, in any tab, sends no more. */
-  stops?: number;
   /** Absent on a music video, which every project was before there was a second kind. */
   kind?: PlannedKind;
   /** The song as ComfyUI's input directory names it. Empty for a multi-scene video. */
@@ -172,6 +170,8 @@ export interface ProjectScene extends SceneWindow, Partial<OutlineScene> {
   rewritePromptId?: string;
   /** How many times it has been put back after a transient gateway failure. */
   retries?: number;
+  /** Someone stopped it, so a gateway failure is not to put it back. Gone once it is asked for again. */
+  stopped?: boolean;
   /** The job that upscaled its clip, if the video has been upscaled. */
   upscalePromptId?: string;
   /**

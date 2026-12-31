@@ -187,6 +187,7 @@ export function ImageCreateBar({
         ))}
       </div>
 
+      {busy && error ? <p className="text-[12px] leading-snug text-danger">{error}</p> : null}
       {stage === "waiting" || stage === "working" ? (
         <div className="flex items-center gap-2 text-[12px] text-fg-muted">
           <Spinner className="size-3.5 shrink-0" />
